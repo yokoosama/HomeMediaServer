@@ -54,7 +54,7 @@ internal sealed partial class StackLauncher(string root, DockerCli docker)
         var lan = FindLanAddress();
         config = await PublishOnLanAsync(config, lan, setup);
         await InstallationFiles.WriteVersionAsync(root);
-        ShowAddresses(config, lan, Value(setup, "JELLYFIN_ADMIN_USER"));
+        await ShowAddressesAsync(config, lan, Value(setup, "JELLYFIN_ADMIN_USER"));
     }
 
     private async Task StartOptionalAsync(string service)
@@ -186,22 +186,49 @@ internal sealed partial class StackLauncher(string root, DockerCli docker)
         return null;
     }
 
-    private static void ShowAddresses(JsonObject config, string? lan, string username)
+    private async Task ShowAddressesAsync(JsonObject config, string? lan, string username)
     {
         var services = config["services"]!;
         var dashboard = services["dashboard"]!["ports"]![0]!;
+        var dashboardPort = await PublishedPortAsync(dashboard, "dashboard", "80");
+        var dashboardBind = dashboard["host_ip"]?.GetValue<string>();
+        if (dashboardPort is not null)
+        {
+            var host = IsAnyAddress(dashboardBind) ? "localhost" : dashboardBind!;
+            var url = new UriBuilder("http", host, dashboardPort.Value).Uri;
+            Console.WriteLine($"Dashboard: {url}");
+            if (lan is not null && (IsAnyAddress(dashboardBind) || dashboardBind == lan) && host != lan)
+            {
+                Console.WriteLine($"Dashboard on LAN: http://{lan}:{dashboardPort}");
+            }
+        }
+
         var jellyfin = services["jellyfin"]!["ports"]!.AsArray()
             .FirstOrDefault(port => port?["target"]?.GetValue<int>() == 8096);
-
-        Console.WriteLine($"Dashboard: http://localhost:{dashboard["published"]}");
         var jellyfinBind = jellyfin?["host_ip"]?.GetValue<string>();
-        if (lan is not null && (string.IsNullOrEmpty(jellyfinBind) || jellyfinBind == "0.0.0.0" || jellyfinBind == lan))
+        if (lan is not null && jellyfin is not null && (IsAnyAddress(jellyfinBind) || jellyfinBind == lan) &&
+            await PublishedPortAsync(jellyfin, "jellyfin", "8096") is { } jellyfinPort)
         {
-            Console.WriteLine($"Jellyfin on TV: http://{lan}:{jellyfin?["published"]}");
-            Console.WriteLine($"Dashboard on LAN: http://{lan}:{dashboard["published"]}");
+            Console.WriteLine($"Jellyfin on TV: http://{lan}:{jellyfinPort}");
             Console.WriteLine($"Jellyfin username: {username}. Password: JELLYFIN_ADMIN_PASSWORD in .env");
         }
     }
+
+    private async Task<int?> PublishedPortAsync(JsonNode binding, string service, string target)
+    {
+        if (int.TryParse(binding["published"]?.GetValue<string>(), out var fixedPort) && fixedPort > 0)
+        {
+            return fixedPort;
+        }
+
+        var result = await docker.CaptureComposeAsync("port", service, target);
+        var address = result.Output.Trim();
+        return result.ExitCode == 0 && int.TryParse(address[(address.LastIndexOf(':') + 1)..], out var assignedPort)
+            ? assignedPort
+            : null;
+    }
+
+    private static bool IsAnyAddress(string? address) => address is null or "" or "0.0.0.0" or "::";
 
     [GeneratedRegex(@"temporary password is provided for this session:\s*(\S+)")]
     private static partial Regex TemporaryPassword();

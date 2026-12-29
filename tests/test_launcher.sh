@@ -33,6 +33,7 @@ case "$*" in
   'compose up -d --wait --wait-timeout 180 '*)
     test "${FAIL_CORE:-0}" = 0 ;;
   'compose ps --all'|'compose ps --status running -q dashboard'|'compose up '*|'compose exec -T jellyfin '*) ;;
+  'compose port dashboard 80') echo '127.0.0.1:19080' ;;
   'compose ps --status running -q jellyfin') echo jellyfin-container ;;
   *' /setup.py export-jellyfin') echo '{"branding":{},"user":{},"libraries":[],"server":{},"css":"body {}"}' ;;
   *' /setup.py backup-jellyfin') echo /config/data/data/backups/jellyfin-backup-20260101000000.zip ;;
@@ -68,7 +69,8 @@ if grep -Eq '^compose up .* (setup|updater)( |$)' "$DOCKER_CALLS"; then
 fi
 
 cp .env "$work/original.env"
-"$launcher" start --unattended
+DASHBOARD_PORT=0 "$launcher" start --unattended > "$work/unattended"
+grep -Fq 'Dashboard: http://127.0.0.1:19080/' "$work/unattended"
 cmp .env "$work/original.env"
 "$launcher" export-jellyfin
 test "$(cat config/jellyfin/custom.css)" = 'body {}'
