@@ -214,6 +214,6 @@ dotnet test AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj
 
 ## Публикация релиза
 
-В GitHub открой **Actions → CI and Release → Run workflow**, выбери `main` и укажи новый тег формата `v1.2.3`. После успешных тестов и сборок workflow опубликует GitHub Release для проверенного коммита.
+В GitHub открой **Actions → Release → Run workflow**, выбери `main` и укажи новый тег формата `v1.2.3`. После успешных тестов и сборок workflow опубликует GitHub Release для проверенного коммита.
 
 В релиз входят шесть архивов с готовым Compose, конфигурацией и лаунчером для соответствующей системы. Windows получает ZIP, Linux и macOS — tar.gz. CI собирает и запускает бинарники для обеих архитектур каждой системы. Проверки запускаются для PR и при пуше в `main`, а выпуск стабильной версии — вручную.
