@@ -9,6 +9,9 @@ on:
       package_launchers:
         type: boolean
         default: false
+      include_unix:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -50,17 +53,13 @@ jobs:
 
   launcher:
     name: Launcher (${{ matrix.runtime }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ fromJSON('{"win-x64":"windows-latest","win-arm64":"windows-11-arm","linux-x64":"ubuntu-latest","linux-arm64":"ubuntu-24.04-arm","osx-x64":"macos-15-intel","osx-arm64":"macos-latest"}')[matrix.runtime] }}
+    env:
+      EXECUTABLE: ${{ startsWith(matrix.runtime, 'win-') && 'home-media-server.exe' || 'home-media-server' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { runtime: win-x64, runner: windows-latest, executable: home-media-server.exe }
-          - { runtime: win-arm64, runner: windows-11-arm, executable: home-media-server.exe }
-          - { runtime: linux-x64, runner: ubuntu-latest, executable: home-media-server }
-          - { runtime: linux-arm64, runner: ubuntu-24.04-arm, executable: home-media-server }
-          - { runtime: osx-x64, runner: macos-15-intel, executable: home-media-server }
-          - { runtime: osx-arm64, runner: macos-latest, executable: home-media-server }
+        runtime: ${{ fromJSON(inputs.include_unix && '["win-x64","win-arm64","linux-x64","linux-arm64","osx-x64","osx-arm64"]' || '["win-x64","win-arm64"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -70,7 +69,6 @@ jobs:
         shell: bash
         env:
           RUNTIME: ${{ matrix.runtime }}
-          EXECUTABLE: ${{ matrix.executable }}
         run: |
           dotnet publish Launcher/HomeMediaServer.Launcher.csproj -c Release -r "$RUNTIME" \
             --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
@@ -81,5 +79,5 @@ jobs:
         if: inputs.package_launchers
         with:
           name: launcher-${{ matrix.runtime }}
-          path: launcher-bundle/${{ matrix.executable }}
+          path: launcher-bundle/${{ env.EXECUTABLE }}
           if-no-files-found: error

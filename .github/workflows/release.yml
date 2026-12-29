@@ -7,6 +7,10 @@ on:
         description: Stable release tag, such as v1.2.3
         required: true
         type: string
+      include_unix:
+        description: Also build Linux and macOS archives
+        type: boolean
+        default: false
 
 concurrency: home-media-server-release
 
@@ -19,6 +23,7 @@ jobs:
     uses: ./.github/workflows/compose.yml
     with:
       package_launchers: true
+      include_unix: ${{ inputs.include_unix }}
 
   release:
     needs: checks
@@ -35,6 +40,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
+          INCLUDE_UNIX: ${{ inputs.include_unix }}
         run: |
           set -euo pipefail
           if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]; then
@@ -54,7 +60,11 @@ jobs:
           jq -n --arg tag "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
             '{tag: $tag, commit: $commit, repository: $repository}' > "$package/release-version.json"
           archives=()
-          for runtime in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+          runtimes=(win-x64 win-arm64)
+          if [[ "$INCLUDE_UNIX" == true ]]; then
+            runtimes+=(linux-x64 linux-arm64 osx-x64 osx-arm64)
+          fi
+          for runtime in "${runtimes[@]}"; do
             binary="$RUNNER_TEMP/launchers/launcher-$runtime/home-media-server"
             if [[ "$runtime" == win-* ]]; then
               binary+=".exe"
