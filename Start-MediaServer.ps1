@@ -82,11 +82,17 @@ try {
         }
     }
 
-    docker compose up -d --wait --wait-timeout 180
+    $coreServices = @($config.services.PSObject.Properties.Name | Where-Object { $_ -notin @('jellyseerr', 'byparr', 'setup') })
+    docker compose up -d --wait --wait-timeout 180 @coreServices
     if ($LASTEXITCODE -ne 0) {
         $composeExitCode = $LASTEXITCODE
         docker compose ps --all
         throw "Docker Compose exited with code $composeExitCode. See the Docker error and service statuses above."
+    }
+
+    docker compose up -d --no-deps jellyseerr
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'Seerr could not start. Jellyfin and the other media services can still run.'
     }
 
     docker compose up -d --no-deps byparr

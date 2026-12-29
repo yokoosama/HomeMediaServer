@@ -258,7 +258,11 @@ def configure_seerr(apps, jellyfin=None, username=None, password=None):
         headers = {"X-Api-Key": key} if key else {}
         return request_json(f"{base}/{route}", payload, method=method, headers=headers)
 
-    public = wait_for(lambda: request("settings/public"), "Seerr")
+    try:
+        public = wait_for(lambda: request("settings/public"), "Seerr")
+    except RuntimeError as error:
+        print(f"Seerr setup skipped: {error}. Check 'docker compose logs --tail 60 jellyseerr'.")
+        return
     fresh = not public["initialized"]
     if fresh and jellyfin is None:
         print("Seerr: set JELLYFIN_ADMIN_PASSWORD to run automatic setup.")
