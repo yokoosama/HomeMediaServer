@@ -17,13 +17,27 @@ function New-SetupPassword {
 }
 
 function Get-HomeNetworkAddress {
-    $configurations = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }
-    foreach ($configuration in $configurations) {
-        foreach ($address in $configuration.IPv4Address.IPAddress) {
-            if ($address -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
-                return $address
+    try {
+        $interfaces = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
+        foreach ($interface in $interfaces) {
+            if ($interface.OperationalStatus -ne 'Up') { continue }
+
+            $properties = $interface.GetIPProperties()
+            $gateway = $properties.GatewayAddresses | Where-Object {
+                $_.Address.AddressFamily -eq 'InterNetwork' -and -not $_.Address.Equals([System.Net.IPAddress]::Any)
+            }
+            if (-not $gateway) { continue }
+
+            foreach ($unicast in $properties.UnicastAddresses) {
+                $address = $unicast.Address.IPAddressToString
+                if ($address -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
+                    return $address
+                }
             }
         }
+    }
+    catch [System.Net.NetworkInformation.NetworkInformationException] {
+        Write-Warning 'Windows could not enumerate network addresses. See README for manual TV connection.'
     }
 }
 
