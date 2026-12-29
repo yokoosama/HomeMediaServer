@@ -1,4 +1,4 @@
-param([switch]$Unattended, [switch]$ExportJellyfin)
+param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater)
 
 $ErrorActionPreference = 'Stop'
 $autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
@@ -48,15 +48,17 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 Push-Location $PSScriptRoot
 $startLock = $null
 try {
-    try {
-        $lockPath = Join-Path $PSScriptRoot '.media-server-start.lock'
-        $startLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
-    }
-    catch [IO.IOException] {
-        # Windows sharing violation: another launcher owns the file handle.
-        if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
-        Write-Host 'Media server startup is already running.'
-        return
+    if (-not $FromUpdater) {
+        try {
+            $lockPath = Join-Path $PSScriptRoot '.media-server-start.lock'
+            $startLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+        }
+        catch [IO.IOException] {
+            # Windows sharing violation: another launcher owns the file handle.
+            if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
+            Write-Host 'Media server startup is already running.'
+            return
+        }
     }
 
     $dockerDeadline = (Get-Date).AddSeconds(120)
@@ -118,6 +120,37 @@ try {
         $composeExitCode = $LASTEXITCODE
         docker compose ps --all
         throw "Docker Compose exited with code $composeExitCode. See the Docker error and service statuses above."
+    }
+
+    if (-not $FromUpdater -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.git')) -and
+        (Get-Command git -ErrorAction SilentlyContinue)) {
+        $queue = Join-Path $PSScriptRoot '.media-server-update'
+        [IO.Directory]::CreateDirectory($queue) | Out-Null
+        $updateConfig = docker compose --profile updater config --format json | ConvertFrom-Json
+        if ($LASTEXITCODE -eq 0) {
+            if (-not $updateConfig.services.updater.environment.UPDATER_PASSWORD) {
+                $passwordLine = "UPDATER_PASSWORD=$(New-SetupPassword)"
+                $contents = [IO.File]::ReadAllText($envPath)
+                if ($contents -match '(?m)^UPDATER_PASSWORD=.*$') {
+                    $contents = $contents -replace '(?m)^UPDATER_PASSWORD=.*$', $passwordLine
+                }
+                else {
+                    $contents = $contents.TrimEnd() + "`n`n$passwordLine`n"
+                }
+                [IO.File]::WriteAllText($envPath, $contents, $utf8)
+            }
+            docker compose up -d --no-deps updater
+            if ($LASTEXITCODE -eq 0) {
+                $watcher = Join-Path $PSScriptRoot 'updater/Watch-MediaUpdates.ps1'
+                Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$watcher`""
+            }
+            else {
+                Write-Warning 'Dashboard updater could not start.'
+            }
+        }
+        else {
+            Write-Warning 'Could not read dashboard updater configuration.'
+        }
     }
 
     docker compose up -d --no-deps jellyseerr

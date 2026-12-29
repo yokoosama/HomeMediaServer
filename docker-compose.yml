@@ -25,8 +25,24 @@ services:
       JELLYFIN_PORT: ${JELLYFIN_PORT:-8096}
     volumes:
       - ./dashboard/index.html.template:/etc/nginx/templates/index.html.template:ro
+      - ./dashboard/default.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "${JELLYFIN_BIND_IP:-${LAN_BIND_IP:-127.0.0.1}}:${DASHBOARD_PORT:-8080}:80"
+    restart: unless-stopped
+
+  updater:
+    image: python:3.13-alpine
+    profiles: [updater]
+    environment:
+      UPDATER_PASSWORD: ${UPDATER_PASSWORD:-}
+    volumes:
+      - ./updater/request_server.py:/request_server.py:ro
+      - ./.media-server-update:/queue
+    command: ["python", "-u", "/request_server.py"]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
     restart: unless-stopped
 
   flaresolverr:
