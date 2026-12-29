@@ -13,16 +13,19 @@ from xml.etree import ElementTree
 
 def wait_for(check, service):
     deadline = time.monotonic() + 120
+    last_error = None
     while time.monotonic() < deadline:
         try:
             return check()
-        except (OSError, ElementTree.ParseError):
+        except (OSError, ElementTree.ParseError) as error:
+            last_error = error
             time.sleep(2)
-    raise RuntimeError(f"{service} did not become ready within 120 seconds")
+    raise RuntimeError(f"{service} did not become ready within 120 seconds. Last error: {last_error}")
 
 
 class Arr:
     def __init__(self, service, port, api_version):
+        self.service = service
         config = ElementTree.parse(Path("/configs") / service / "config.xml")
         self.key = config.findtext("ApiKey")
         self.base_path = (config.findtext("UrlBase") or "").rstrip("/")
@@ -51,7 +54,8 @@ class Arr:
         payload = schema
         payload.update(name=name, **options)
         set_provider_fields(payload, fields)
-        self.request(route, payload)
+        print(f"{self.service}: saving {name} ({route})")
+        self.request(route, payload, timeout=90)
 
 
 def set_provider_fields(provider, values):
@@ -131,7 +135,12 @@ def configure_qbittorrent(user, password, initial_password):
     def open_request(route, form=None):
         data = urlencode(form).encode() if form is not None else None
         req = Request(f"{base}/api/v2/{route}", data, {"Referer": base + "/"})
-        return opener.open(req, timeout=15)
+        try:
+            return opener.open(req, timeout=15)
+        except (TimeoutError, URLError) as error:
+            if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+                raise TimeoutError(f"{req.get_method()} qBittorrent /api/v2/{route} timed out") from None
+            raise
 
     def request(route, form=None):
         with open_request(route, form) as response:
@@ -188,9 +197,16 @@ def request_json(url, payload=None, *, method=None, headers=None, timeout=30):
     if payload is not None:
         data = json.dumps(payload).encode()
         headers["Content-Type"] = "application/json"
-    with urlopen(Request(url, data, headers, method=method), timeout=timeout) as response:
-        body = response.read()
-        return json.loads(body) if body else None
+    request = Request(url, data, headers, method=method)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            body = response.read()
+    except (TimeoutError, URLError) as error:
+        if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+            endpoint = url.partition("?")[0]
+            raise TimeoutError(f"{request.get_method()} {endpoint} timed out after {timeout} seconds") from None
+        raise
+    return json.loads(body) if body else None
 
 
 def configure_jellyfin(username, password):
@@ -203,6 +219,7 @@ def configure_jellyfin(username, password):
     def request(route, payload=None, *, method=None):
         return request_json(f"{base}/{route}", payload, method=method, headers=headers)
 
+    print("Jellyfin: checking API and libraries")
     status = wait_for(lambda: request("System/Info/Public"), "Jellyfin")
     fresh = status["StartupWizardCompleted"] is False
     if fresh:
@@ -269,6 +286,7 @@ def configure_seerr(apps, jellyfin=None, username=None, password=None):
         headers = {"X-Api-Key": key} if key else {}
         return request_json(f"{base}/{route}", payload, method=method, headers=headers)
 
+    print("Seerr: checking API and service connections")
     try:
         public = wait_for(lambda: request("settings/public"), "Seerr")
     except RuntimeError as error:
@@ -355,6 +373,7 @@ def main():
     tracker_password = os.environ["RUTRACKER_PASSWORD"]
     prowlarr = None
     if qbit_password:
+        print("qBittorrent: configuring access and download paths")
         if len(qbit_password) < 6:
             raise RuntimeError("Set QBITTORRENT_PASSWORD to a strong password of at least 6 characters")
         configure_qbittorrent(os.environ["QBITTORRENT_USER"], qbit_password,
@@ -367,6 +386,7 @@ def main():
     )
     configured_apps = {}
     for name, port, folders, category_field in apps:
+        print(f"{name}: checking API and library roots")
         arr = wait_for(lambda: Arr(name, port, "v3"), name)
         for folder in folders:
             arr.add_root(f"/data/{folder}")
