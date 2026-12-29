@@ -746,7 +746,8 @@ def configure_jellyfin_enhanced(*, install=True):
 
         def find_plugin():
             return next((plugin for plugin in request("Plugins")
-                         if plugin["Id"] == plugin_id and plugin["Status"] != "Superseded"), None)
+                         if plugin["Id"].replace("-", "").lower() == plugin_id.replace("-", "")
+                         and plugin["Status"] != "Superseded"), None)
 
         plugin = find_plugin()
         if plugin is None and install:
@@ -781,6 +782,11 @@ def configure_jellyfin_enhanced(*, install=True):
         if any(config.get(name) != value for name, value in updates.items()):
             config.update(updates)
             request(route, config)
+            saved = {name.lower(): value for name, value in request(route).items()}
+            unsaved = [name for name, value in integration["settings"].items()
+                       if saved.get(name.lower()) != value]
+            if unsaved:
+                raise RuntimeError("Jellyfin Enhanced did not save: " + ", ".join(unsaved))
         print("Jellyfin Enhanced: Seerr search configured")
         return 0
 
