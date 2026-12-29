@@ -1,1 +1,8 @@
 config/sanitarr-config.toml
+
+.env
+.idea/
+__pycache__/
+
+/media/
+/.media-server-start.lock

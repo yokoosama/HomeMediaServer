@@ -1,0 +1,145 @@
+param([switch]$Unattended)
+
+$ErrorActionPreference = 'Stop'
+$autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+
+function New-SetupPassword {
+    $generator = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $bytes = New-Object byte[] 18
+        $generator.GetBytes($bytes)
+        return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $generator.Dispose()
+    }
+}
+
+function Get-HomeNetworkAddress {
+    $configurations = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }
+    foreach ($configuration in $configurations) {
+        foreach ($address in $configuration.IPv4Address.IPAddress) {
+            if ($address -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
+                return $address
+            }
+        }
+    }
+}
+
+if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
+    throw 'Install Docker Desktop, then run this launcher again.'
+}
+
+Push-Location $PSScriptRoot
+$startLock = $null
+try {
+    try {
+        $lockPath = Join-Path $PSScriptRoot '.media-server-start.lock'
+        $startLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+    }
+    catch [IO.IOException] {
+        # Windows sharing violation: another launcher owns the file handle.
+        if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
+        Write-Host 'Media server startup is already running.'
+        return
+    }
+
+    $dockerDeadline = (Get-Date).AddSeconds(120)
+    do {
+        $dockerOs = docker info --format '{{.OSType}}' 2>$null
+        if ($LASTEXITCODE -eq 0) { break }
+        if (-not $Unattended -or (Get-Date) -ge $dockerDeadline) { break }
+        Start-Sleep -Seconds 3
+    } while ($true)
+
+    if ($LASTEXITCODE -ne 0 -or $dockerOs -ne 'linux') {
+        throw 'Start Docker Desktop in Linux containers mode, then run this launcher again.'
+    }
+
+    $envPath = Join-Path $PSScriptRoot '.env'
+    if (-not (Test-Path -LiteralPath $envPath)) {
+        $mediaRoot = 'D:/dem0n/media'
+        if (-not (Test-Path -LiteralPath 'D:/' -PathType Container)) {
+            $mediaRoot = './media'
+        }
+        $template = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '.env.example'))
+        $template = $template.Replace('MEDIA_ROOT=D:/dem0n/media', "MEDIA_ROOT='$mediaRoot'")
+        $template = $template.Replace('QBITTORRENT_PASSWORD=', ('QBITTORRENT_PASSWORD=' + (New-SetupPassword)))
+        $template = $template.Replace('JELLYFIN_ADMIN_PASSWORD=', ('JELLYFIN_ADMIN_PASSWORD=' + (New-SetupPassword)))
+        [IO.File]::WriteAllText($envPath, ($template.TrimEnd() + "`n`n$autoTvMarker`n"), $utf8)
+        Write-Host "Created .env with generated passwords. Media folder: $mediaRoot"
+    }
+
+    $config = docker compose config --format json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read Compose configuration.' }
+
+    $mediaRoot = ($config.services.radarr.volumes | Where-Object { $_.target -eq '/data' }).source
+    foreach ($folder in 'movies', 'anime', 'tvshows', 'torrents') {
+        $path = Join-Path $mediaRoot $folder
+        if (-not (Test-Path -LiteralPath $path -PathType Container)) {
+            New-Item -ItemType Directory -Path $path -Force | Out-Null
+        }
+    }
+
+    docker compose up -d --wait --wait-timeout 180
+    if ($LASTEXITCODE -ne 0) { throw 'Compose could not start the media stack.' }
+
+    $setupConfig = docker compose --profile setup config --format json | ConvertFrom-Json
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read setup configuration.' }
+    $setupEnv = $setupConfig.services.setup.environment
+    if ($setupEnv.QBITTORRENT_PASSWORD -or $setupEnv.JELLYFIN_ADMIN_PASSWORD -or
+        $setupEnv.RUTRACKER_USERNAME -or $setupEnv.RUTRACKER_PASSWORD) {
+        $previousPassword = $env:QBITTORRENT_INITIAL_PASSWORD
+        try {
+            if ($setupEnv.QBITTORRENT_PASSWORD -and -not $setupEnv.QBITTORRENT_INITIAL_PASSWORD) {
+                $logs = docker compose logs --no-color qbittorrent
+                $temporaryPasswords = [regex]::Matches(($logs -join "`n"), 'temporary password is provided for this session:\s*(\S+)')
+                if ($temporaryPasswords.Count -gt 0) {
+                    $env:QBITTORRENT_INITIAL_PASSWORD = $temporaryPasswords[$temporaryPasswords.Count - 1].Groups[1].Value
+                }
+            }
+            docker compose run --rm --no-deps setup
+            if ($LASTEXITCODE -ne 0) { throw 'Integration setup failed. The media services are still running.' }
+        }
+        finally {
+            $env:QBITTORRENT_INITIAL_PASSWORD = $previousPassword
+        }
+    }
+    else {
+        Write-Host 'Set QBITTORRENT_PASSWORD and JELLYFIN_ADMIN_PASSWORD in .env to enable automatic setup.'
+    }
+
+    $lanAddress = Get-HomeNetworkAddress
+    $envContents = [IO.File]::ReadAllText($envPath)
+    if ($lanAddress -and $setupEnv.JELLYFIN_ADMIN_PASSWORD -and $envContents.Contains($autoTvMarker)) {
+        $previousBindIp = $env:JELLYFIN_BIND_IP
+        try {
+            $env:JELLYFIN_BIND_IP = '0.0.0.0'
+            docker compose up -d --no-deps jellyfin
+            if ($LASTEXITCODE -ne 0) { throw 'Could not publish Jellyfin on the local network.' }
+        }
+        finally {
+            $env:JELLYFIN_BIND_IP = $previousBindIp
+        }
+        $updated = $envContents.Replace($autoTvMarker, 'JELLYFIN_BIND_IP=0.0.0.0')
+        [IO.File]::WriteAllText($envPath, $updated, $utf8)
+        $config = docker compose config --format json | ConvertFrom-Json
+        if ($LASTEXITCODE -ne 0) { throw 'Could not read Compose configuration.' }
+    }
+
+    $dashboardPort = $config.services.dashboard.ports[0].published
+    $jellyfinPort = $config.services.jellyfin.ports | Where-Object { $_.target -eq 8096 }
+    Write-Host "Dashboard: http://localhost:$dashboardPort"
+    if ($lanAddress -and $jellyfinPort.host_ip -in @('0.0.0.0', $lanAddress)) {
+        Write-Host ('Jellyfin on TV: http://{0}:{1}' -f $lanAddress, $jellyfinPort.published)
+        Write-Host ("Jellyfin username: {0}. Password: JELLYFIN_ADMIN_PASSWORD in .env" -f $setupEnv.JELLYFIN_ADMIN_USER)
+    }
+    elseif (-not $lanAddress) {
+        Write-Host 'No private IPv4 address with a default gateway found. See README for manual TV connection.'
+    }
+}
+finally {
+    if ($null -ne $startLock) { $startLock.Dispose() }
+    Pop-Location
+}

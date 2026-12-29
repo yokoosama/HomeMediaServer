@@ -1,109 +1,119 @@
 name: media-stack
-services:
 
-  ## Default credentials of qBittorrent - Username: admin password: adminadmin ##
-  ## Change password after install from UI --> Tools --> Options --> WebUI ##
+x-linuxserver-env: &linuxserver-env
+  PUID: ${PUID:-1000}
+  PGID: ${PGID:-1000}
+  TZ: ${TZ:-Europe/Ljubljana}
+
+x-media: &media
+  type: bind
+  source: ${MEDIA_ROOT:-D:/dem0n/media}
+  target: /data
+  bind:
+    create_host_path: false
+
+services:
+  dashboard:
+    image: nginx:stable-alpine
+    environment:
+      NGINX_ENVSUBST_OUTPUT_DIR: /usr/share/nginx/html
+      QBITTORRENT_PORT: ${QBITTORRENT_PORT:-5080}
+      RADARR_PORT: ${RADARR_PORT:-7878}
+      SONARR_PORT: ${SONARR_PORT:-8989}
+      PROWLARR_PORT: ${PROWLARR_PORT:-9696}
+      SEERR_PORT: ${SEERR_PORT:-5055}
+      JELLYFIN_PORT: ${JELLYFIN_PORT:-8096}
+    volumes:
+      - ./dashboard/index.html.template:/etc/nginx/templates/index.html.template:ro
+    ports:
+      - "${LAN_BIND_IP:-127.0.0.1}:${DASHBOARD_PORT:-8080}:80"
+    restart: unless-stopped
 
   flaresolverr:
-    # DockerHub mirror flaresolverr/flaresolverr:latest
     image: ghcr.io/flaresolverr/flaresolverr:v3.5.2
-    container_name: flaresolverr
     environment:
-      - LOG_LEVEL=${LOG_LEVEL:-info}
-      - LOG_HTML=${LOG_HTML:-false}
-      - CAPTCHA_SOLVER=${CAPTCHA_SOLVER:-none}
-      - TZ=Europe/London
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_HTML: ${LOG_HTML:-false}
+      CAPTCHA_SOLVER: ${CAPTCHA_SOLVER:-none}
+      TZ: ${TZ:-Europe/Ljubljana}
     ports:
-      - "${PORT:-8191}:8191"
+      - "127.0.0.1:${PORT:-8191}:8191"
     restart: unless-stopped
-    networks:               
-      - mynetwork
+
+  byparr:
+    image: ghcr.io/thephaseless/byparr:v3.1.1
+    shm_size: 1gb
+    tmpfs:
+      - /tmp:exec,mode=1777,size=1G
+    restart: unless-stopped
 
   qbittorrent:
-    container_name: qbittorrent
     image: lscr.io/linuxserver/qbittorrent:5.3.1
-    networks:               
-      - mynetwork           
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Europe/Ljubljana
-      - WEBUI_PORT=5080
+      <<: *linuxserver-env
+      WEBUI_PORT: 5080
+      TORRENTING_PORT: 6881
     volumes:
       - qbittorrent-config:/config
-      - windows-library:/downloads
+      - type: bind
+        source: ${MEDIA_ROOT:-D:/dem0n/media}/torrents
+        target: /data/torrents
+        bind:
+          create_host_path: false
     ports:
-      - 5080:5080
-      - 6881:6881
-      - 6881:6881/udp
-    restart: "unless-stopped"
+      - "${LAN_BIND_IP:-127.0.0.1}:${QBITTORRENT_PORT:-5080}:5080"
+      - "${TORRENT_PORT:-6881}:6881"
+      - "${TORRENT_PORT:-6881}:6881/udp"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:5080/"]
+      start_period: 20s
+      timeout: 3s
+      interval: 5s
+      retries: 10
 
   radarr:
-    container_name: radarr
     image: lscr.io/linuxserver/radarr:7.0.3
-    networks:
-      - mynetwork   
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Europe/Ljubljana
+    environment: *linuxserver-env
     ports:
-      - 7878:7878
+      - "${LAN_BIND_IP:-127.0.0.1}:${RADARR_PORT:-7878}:7878"
     volumes:
       - radarr-config:/config
-      - windows-library:/downloads
-    restart: "unless-stopped"
+      - *media
+    restart: unless-stopped
 
   sonarr:
-    image: linuxserver/sonarr:4.0.20
-    container_name: sonarr
-    networks:
-      - mynetwork   
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Europe/Ljubljana
+    image: lscr.io/linuxserver/sonarr:4.0.20
+    environment: *linuxserver-env
+    ports:
+      - "${LAN_BIND_IP:-127.0.0.1}:${SONARR_PORT:-8989}:8989"
     volumes:
       - sonarr-config:/config
-      - windows-library:/downloads
-    ports:
-      - 8989:8989
+      - *media
     restart: unless-stopped
 
   prowlarr:
-    container_name: prowlarr
-    image: linuxserver/prowlarr:3.1.0
-    networks:               
-      - mynetwork           
-    environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Europe/Ljubljana
+    image: lscr.io/linuxserver/prowlarr:3.1.0
+    environment: *linuxserver-env
     volumes:
       - prowlarr-config:/config
     ports:
-      - 9696:9696
+      - "${LAN_BIND_IP:-127.0.0.1}:${PROWLARR_PORT:-9696}:9696"
     restart: unless-stopped
 
   jellyseerr:
     image: ghcr.io/seerr-team/seerr:v3.5.2
     init: true
-    container_name: jellyseerr
     user: "1000:1000"
-    networks:
-      - mynetwork
     environment:
-      - PUID=1000
-      - PGID=1000
-      - LOG_LEVEL=debug
-      - TZ=Europe/Ljubljana
+      TZ: ${TZ:-Europe/Ljubljana}
     volumes:
       - jellyseerr-config:/app/config
     ports:
-      - 5055:5055
+      - "${LAN_BIND_IP:-127.0.0.1}:${SEERR_PORT:-5055}:5055"
     restart: unless-stopped
     healthcheck:
-      test: wget --no-verbose --tries=1 --spider http://127.0.0.1:5055/api/v1/status || exit 1
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:5055/api/v1/status"]
       start_period: 20s
       timeout: 3s
       interval: 15s
@@ -111,28 +121,68 @@ services:
 
   jellyfin:
     image: jellyfin/jellyfin:12.4
-    container_name: jellyfin
-    networks:
-      - mynetwork
     environment:
-      - PUID=1000
-      - PGID=1000
-      - TZ=Europe/Ljubljana
-      - JELLYFIN_CONFIG_DIR=/config
-      - JELLYFIN_DATA_DIR=/config/data
+      TZ: ${TZ:-Europe/Ljubljana}
+      JELLYFIN_CONFIG_DIR: /config
+      JELLYFIN_DATA_DIR: /config/data
     volumes:
       - jellyfin-config:/config
-      - windows-torrent-downloads:/torrent-downloads
-      - windows-library:/library
-  # devices:
-   #  - /dev/videoN:/dev/videoN # Mount GPU device 
+      - &library
+        type: bind
+        source: ${MEDIA_ROOT:-D:/dem0n/media}/movies
+        target: /library/movies
+        read_only: true
+        bind:
+          create_host_path: false
+      - <<: *library
+        source: ${MEDIA_ROOT:-D:/dem0n/media}/anime
+        target: /library/anime
+      - <<: *library
+        source: ${MEDIA_ROOT:-D:/dem0n/media}/tvshows
+        target: /library/tvshows
     ports:
-      - 0.0.0.0:8096:8096
-      - 0.0.0.0:7359:7359/udp
-      - 0.0.0.0:8920:8920
+      - "${JELLYFIN_BIND_IP:-${LAN_BIND_IP:-127.0.0.1}}:${JELLYFIN_PORT:-8096}:8096"
+      - "${JELLYFIN_BIND_IP:-${LAN_BIND_IP:-127.0.0.1}}:7359:7359/udp"
+      - "${JELLYFIN_BIND_IP:-${LAN_BIND_IP:-127.0.0.1}}:8920:8920"
     restart: unless-stopped
-  #https://github.com/serzhshakur/sanitarr
 
+  setup:
+    image: python:3.13-alpine
+    profiles: [setup]
+    depends_on:
+      - qbittorrent
+      - radarr
+      - sonarr
+      - prowlarr
+      - byparr
+      - jellyseerr
+      - jellyfin
+    environment:
+      RUTRACKER_USERNAME: ${RUTRACKER_USERNAME:-}
+      RUTRACKER_PASSWORD: ${RUTRACKER_PASSWORD:-}
+      QBITTORRENT_USER: ${QBITTORRENT_USER:-admin}
+      QBITTORRENT_PASSWORD: ${QBITTORRENT_PASSWORD:-}
+      QBITTORRENT_INITIAL_PASSWORD: ${QBITTORRENT_INITIAL_PASSWORD:-}
+      PUBLIC_HOST: ${PUBLIC_HOST:-localhost}
+      RADARR_PORT: ${RADARR_PORT:-7878}
+      SONARR_PORT: ${SONARR_PORT:-8989}
+      JELLYFIN_PORT: ${JELLYFIN_PORT:-8096}
+      JELLYFIN_ADMIN_USER: ${JELLYFIN_ADMIN_USER:-admin}
+      JELLYFIN_ADMIN_PASSWORD: ${JELLYFIN_ADMIN_PASSWORD:-}
+      JELLYFIN_MOVIES_NAME: ${JELLYFIN_MOVIES_NAME:-Movies}
+      JELLYFIN_TVSHOWS_NAME: ${JELLYFIN_TVSHOWS_NAME:-TV Shows}
+      JELLYFIN_ANIME_NAME: ${JELLYFIN_ANIME_NAME:-Anime}
+      SEERR_ADMIN_EMAIL: ${SEERR_ADMIN_EMAIL:-}
+      SEERR_RADARR_PROFILE: ${SEERR_RADARR_PROFILE:-}
+      SEERR_SONARR_PROFILE: ${SEERR_SONARR_PROFILE:-}
+      SEERR_SONARR_ANIME_PROFILE: ${SEERR_SONARR_ANIME_PROFILE:-}
+    volumes:
+      - ./scripts/setup.py:/setup.py:ro
+      - radarr-config:/configs/radarr:ro
+      - sonarr-config:/configs/sonarr:ro
+      - prowlarr-config:/configs/prowlarr:ro
+      - jellyseerr-config:/configs/seerr:ro
+    command: ["python", "-u", "/setup.py"]
 
 volumes:
   radarr-config:
@@ -141,11 +191,3 @@ volumes:
   jellyfin-config:
   qbittorrent-config:
   jellyseerr-config:
-  windows-torrent-downloads:
-    external: true
-  windows-library:
-    external: true
-
-networks:
-  mynetwork:
-    external: true

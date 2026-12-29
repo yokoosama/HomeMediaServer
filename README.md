@@ -1,157 +1,108 @@
-# arr-stack
+# Домашний медиасервер на Windows
 
-A self-hosted media ecosystem that combines media management and streaming.
+Jellyfin показывает медиатеку на телевизоре и телефоне. Seerr принимает запросы на фильмы, сериалы и аниме. Radarr и Sonarr отправляют найденные раздачи в qBittorrent и импортируют готовые файлы в медиатеку. Поиск по индексаторам выполняет Prowlarr.
 
-This stack includes:
+## Быстрый запуск на Windows
 
-- **Radarr:** For movie management
-- **Sonarr:** For TV show management
-- **Prowlarr:** A torrent indexer manager for Radarr/Sonarr
-- **qBittorrent:** Torrent client for downloading media
-- **Jellyseerr:** To manage media requests
-- **Jellyfin:** Open-source media streamer
+1. Установи и запусти **Docker Desktop** в режиме **Linux containers**. Распакуй репозиторий в отдельную папку.
+2. Запусти **`Start-MediaServer.cmd`** двойным щелчком. Из PowerShell в папке проекта можно выполнить `.\Start-MediaServer.ps1`. При первом запуске образы Docker могут скачиваться несколько минут.
+3. Дождись строки **Jellyfin on TV**. Открой приложение Jellyfin на телевизоре в той же домашней сети и введи адрес из окна. Там же будет имя пользователя. Пароль — значение `JELLYFIN_ADMIN_PASSWORD` из созданного файла `.env`.
 
-## Requirements
+На чистой установке скрипт создаёт `.env` со случайными паролями, создаёт папки, выполняет первоначальную настройку и открывает Jellyfin для домашней сети после создания администратора. Если Windows запросит доступ через брандмауэр, разреши его для частной сети. Остальные веб-интерфейсы по умолчанию доступны на самом сервере через [дашборд](http://localhost:8080).
 
-- Docker version 28.0.1 or later
-- Docker compose version v2.33.1 or later
-- Older versions may work, but they have not been tested.
+Если Docker не запускается, в PowerShell выполни `docker info --format '{{.OSType}}'`. Ожидаемый результат — `linux`. Если уже есть работающий стек, смотри [«Переход со старых путей»](#переход-со-старых-путей).
 
-## Install media stack
+## Автозапуск после входа в Windows
 
-> **⚠️ Warning for ARMv7 Users:**  
-> Jellyseerr **v2.0.x** introduces breaking changes, dropping support for the **ARMv7** container image. However, **ARM64** support remains available. You will not be able to run Jellyseerr in ARMv7 CPU.
+После одного успешного ручного запуска включи автозапуск Docker Desktop при входе в Windows. Затем нажми **Win+R**, введи `shell:startup` и создай в открывшейся папке ярлык. В поле **Объект** укажи полный путь к своему скрипту и параметр:
 
-Before deploying the stack, you must first create a Docker network:  
-
-```bash
-docker network create --subnet 172.20.0.0/16 mynetwork
-# Update the CIDR range based on your available IP range
+```text
+"C:\путь\к\репозиторию\Start-MediaServer.cmd" -Unattended
 ```
 
-### Create External Volumes
+В этом режиме окно закрывается само, а скрипт ждёт Docker до двух минут. Путь к проекту определяется по расположению скрипта. Если старт уже идёт, второй экземпляр завершится. После остановки процесса блокировка снимается автоматически.
 
-Create external volumes that will persist independently of the containers. These volumes will bind to your host directories for media storage:
+Повторный запуск сохраняет пароли и файлы, добавляет недостающие записи в сервисах и обновляет изменённые параметры. Если Compose-конфигурация уже применена, работающие контейнеры не пересоздаются. Режим `restart: unless-stopped` также позволяет Docker поднимать контейнеры со своими сохранёнными настройками после перезапуска Docker Desktop.
 
-```bash
-# Create external volume for torrent downloads
-docker volume create --driver local --opt type=none --opt o=bind --opt device=/path/to/your/torrent/directory windows-torrent-downloads
+## Где лежат фильмы и пароли
 
-# Create external volume for media library 
-docker volume create --driver local --opt type=none --opt o=bind --opt device=/path/to/your/media/library windows-library
+Если на компьютере есть диск `D:`, стандартная папка — `D:/dem0n/media`. Если диска нет, скрипт использует папку `media` рядом с собой. Чтобы выбрать другой каталог, отредактируй `MEDIA_ROOT` в `.env` и снова запусти скрипт. Указывай путь с прямыми слешами. Затем положи свои файлы в соответствующие папки:
+
+| Папка на Windows | Кто использует |
+| --- | --- |
+| `D:/dem0n/media/movies` | Radarr видит её как `/data/movies`, Jellyfin — как `/library/movies`. |
+| `D:/dem0n/media/tvshows` | Sonarr видит её как `/data/tvshows`, Jellyfin — как `/library/tvshows`. |
+| `D:/dem0n/media/anime` | Sonarr видит её как `/data/anime`, Jellyfin — как `/library/anime`. |
+| `D:/dem0n/media/torrents` | qBittorrent скачивает сюда. Radarr и Sonarr видят эту папку как `/data/torrents`. |
+
+## Если нужны запросы и загрузки через Seerr
+
+Чтобы смотреть свои файлы в Jellyfin, достаточно быстрого запуска. Для автоматического поиска через RuTracker добавь в `.env` данные своего аккаунта и повторно запусти `Start-MediaServer.cmd`:
+
+```dotenv
+RUTRACKER_USERNAME=
+RUTRACKER_PASSWORD=
 ```
 
-**Windows Example:**
-```bash
-docker volume create --driver local --opt type=none --opt o=bind --opt device=D:\sebas\Torrent windows-torrent-downloads
-docker volume create --driver local --opt type=none --opt o=bind --opt device=D:\sebas\Videos\Jellyfin windows-library
+Заполни обе строки после знака `=`. Скрипт добавит в Prowlarr штатный индексатор **RuTracker.org** и свяжет его с **Byparr (RuTracker)** через тег `rutracker-byparr`. Повторный запуск обновит существующую запись RuTracker, включая пароль, если он изменился. Если к этой записи уже привязан другой прокси, убери его тег у RuTracker и повтори запуск. При пустых полях этот шаг пропускается. Если проверка Prowlarr не пройдёт, скрипт сообщит об ошибке и продолжит запуск. Подробности будут в **Prowlarr → System → Logs**.
+
+1. Открой [дашборд](http://localhost:8080) на сервере. В **Seerr** выбери вход через Jellyfin. Скрипт уже подключил Radarr и Sonarr и включил библиотеки Jellyfin.
+2. В **Prowlarr → Indexers** проверь появление RuTracker и при необходимости нажми **Test**. Другие каталоги можно подключить через **Add Indexer**. После синхронизации индексатор появится в приложениях, чьи категории он поддерживает.
+3. Если нужно открыть **qBittorrent**, возьми логин и пароль из `QBITTORRENT_USER` и `QBITTORRENT_PASSWORD` в `.env`. Путь загрузок в **Tools → Options → Downloads** должен быть `/data/torrents`.
+
+В новом `.env` по умолчанию оба логина — `admin`. На существующей установке используй действующие данные. Если меняешь пароль в `.env` вручную и в нём есть знак `$`, заключи пароль в одинарные кавычки. Git игнорирует файл `.env`.
+
+### Имена библиотек и качество
+
+`JELLYFIN_MOVIES_NAME`, `JELLYFIN_TVSHOWS_NAME` и `JELLYFIN_ANIME_NAME` задают названия новых библиотек. Скрипт находит существующие библиотеки по пути. `SEERR_ADMIN_EMAIL` можно задать при создании администратора Seerr.
+
+Для новых подключений Seerr укажи точные названия профилей из **Settings → Profiles** в Radarr и Sonarr:
+
+- `SEERR_RADARR_PROFILE` — фильмы.
+- `SEERR_SONARR_PROFILE` — сериалы.
+- `SEERR_SONARR_ANIME_PROFILE` — аниме.
+
+При пустых значениях скрипт выбирает профиль с наименьшим ID отдельно в Radarr и Sonarr. Аниме использует профиль сериалов, если для него ничего не задано. У уже созданного подключения профиль можно поменять в **Seerr → Settings → Services**.
+
+## Доступ из домашней сети вручную
+
+Если в окне запуска нет адреса **Jellyfin on TV**, на сервере выполни `ipconfig` и найди IPv4-адрес активного сетевого подключения. Если Jellyfin уже настроен, добавь в `.env` строку `JELLYFIN_BIND_IP=0.0.0.0`, повтори запуск и введи в приложении на ТВ адрес вида `http://192.168.1.50:8096`. Подставь IP своего сервера и порт из `JELLYFIN_PORT`.
+
+Если с телефона нужен ещё и дашборд с Seerr и другими веб-интерфейсами, настрой в этих сервисах вход и затем задай в `.env`:
+
+```dotenv
+LAN_BIND_IP=0.0.0.0
+PUBLIC_HOST=192.168.1.50
 ```
 
-**Linux Example:**
-```bash
-docker volume create --driver local --opt type=none --opt o=bind --opt device=/mnt/torrents windows-torrent-downloads  
-docker volume create --driver local --opt type=none --opt o=bind --opt device=/mnt/media windows-library
+Перезапусти скрипт и открой с телефона `http://192.168.1.50:8080`. Дашборд берёт адрес из браузера, а Seerr использует `PUBLIC_HOST` для своих ссылок. Например, при `RADARR_PORT=8888` ссылка ведёт на порт `8888`, а внутри Docker Seerr обращается к `http://radarr:7878`.
+
+## FlareSolverr или Byparr
+
+Начни с кнопки **Test** у нужного индексатора в Prowlarr. Если тест проходит, менять прокси смысла нет. Если FlareSolverr стабильно падает на конкретном индексаторе с ошибкой Cloudflare, есть смысл отдельно проверить **Byparr** на том же индексаторе. Он поддерживает интерфейс, который Prowlarr использует для FlareSolverr. Результат зависит от индексатора, поэтому решай по результатам теста и реального поиска. [Релизы Byparr](https://github.com/ThePhaseless/Byparr/releases) · [Настройки прокси Prowlarr](https://wiki.servarr.com/prowlarr/settings#indexer-proxies)
+
+Оба сервиса запускаются вместе со стеком. В Prowlarr открой **Settings → Indexers → Indexer Proxies** и выбери тип **FlareSolverr**. Для FlareSolverr укажи `http://flaresolverr:8191`, для Byparr — `http://byparr:8191`. Если добавляешь оба, задай разные теги, например `flaresolverr` и `byparr`. Назначь индексатору тег выбранного прокси и повтори **Test**. Для просмотра локальной медиатеки этот шаг можно пропустить. [Документация Prowlarr](https://wiki.servarr.com/prowlarr/settings#indexer-proxies)
+
+## Если что-то пошло не так
+
+| Симптом | Что проверить |
+| --- | --- |
+| Дашборд не открывается | Выполни `docker compose ps` и проверь статус `dashboard` и значение `DASHBOARD_PORT` в `.env`. |
+| Скрипт сообщает об ошибке входа в qBittorrent | Для старого сервера проверь действующий пароль. На чистом сервере выполни `docker compose logs --tail 100 qbittorrent`, укажи временный пароль в `QBITTORRENT_INITIAL_PASSWORD` и повтори запуск. Удали временный пароль из `.env` после успешной настройки. |
+| Jellyfin не видит файлы | Проверь `MEDIA_ROOT`, нужную папку на диске и наличие библиотеки в Jellyfin. Обнови библиотеку через панель Jellyfin. |
+| С телефона открывается только `localhost` или имя контейнера | Проверь `PUBLIC_HOST` и запусти скрипт после изменения. Открывай дашборд по LAN IP сервера. |
+| Из локальной сети порт недоступен | Проверь `JELLYFIN_BIND_IP` или `LAN_BIND_IP`, IPv4 сервера, настройки брандмауэра и что оба устройства находятся в одной локальной сети. |
+
+Состояние и последние сообщения конкретного сервиса:
+
+```powershell
+docker compose ps
+docker compose logs --tail 100 jellyfin jellyseerr
 ```
 
-> **Note:** Replace the device paths with your actual directory paths where you want to store torrents and media files.
+## Переход со старых путей
 
-
-```bash
-docker compose -d
-
-# OPTIONAL: Use Nginx as a reverse proxy
-# docker compose -f docker-compose-nginx.yml up -d
-```
-
-## Configure qBittorrent
-
-- Open qBitTorrent at http://localhost:5080. Default username is `admin`. Temporary password can be collected from container log `docker logs qbittorrent`
-- Go to Tools --> Options --> WebUI --> Change password
-- Run below commands on the server
-
-```bash
-docker exec -it qbittorrent bash # Get inside qBittorrent container
-
-# Above command will get you inside qBittorrent interactive terminal, Run below command in qbt terminal
-mkdir /downloads/movies /downloads/tvshows
-chown 1000:1000 /downloads/movies /downloads/tvshows
-```
-
-## Configure Radarr
-
-- Open Radarr at http://localhost:7878
-- Settings --> Media Management --> Check mark "Movies deleted from disk are automatically unmonitored in Radarr" under File management section --> Save
-- Settings --> Media Management --> Scroll to bottom --> Add Root Folder --> Browse to /downloads/movies --> OK
-- Settings --> Download clients --> qBittorrent --> Add Host (qbittorrent) and port (5080) --> Username and password --> Test --> Save **Note: If VPN is enabled, then qbittorrent is reachable on vpn's service name. In this case use `vpn` in Host field.**
-- Settings --> General --> Enable advance setting --> Select Authentication and add username and password
-- Indexer will get automatically added during configuration of Prowlarr. See 'Configure Prowlarr' section.
-
-Sonarr can also be configured in similar way.
-
-**Add a movie** (After Prowlarr is configured)
-
-- Movies --> Search for a movie --> Add Root folder (/downloads/movies) --> Quality profile --> Add movie
-- All queued movies download can be checked here, Activities --> Queue 
-- Go to qBittorrent (http://localhost:5080) and see if movie is getting downloaded (After movie is queued. This depends on availability of movie in indexers configured in Prowlarr.)
-
-## Configure Jellyfin
-
-- Open Jellyfin at http://localhost:8096
-- When you access the jellyfin for first time using browser, A guided configuration will guide you to configure jellyfin. Just follow the guide.
-- Add media library folder and choose /data/movies/
-
-## Configure Jellyseerr
-
-- Open Jellyfin at http://localhost:5055
-- When you access the jellyseerr for first time using browser, A guided configuration will guide you to configure jellyseerr. Just follow the guide and provide the required details about sonarr and Radarr.
-- Follow the Overseerr document (Jellyseerr is fork of overseerr) for detailed setup - https://docs.overseerr.dev/ 
-
-## Configure Prowlarr
-
-- Open Prowlarr at http://localhost:9696
-- Settings --> General --> Authentications --> Select Authentication and add username and password
-- Add Indexers, Indexers --> Add Indexer --> Search for indexer --> Choose base URL --> Test and Save
-- Add application, Settings --> Apps --> Add application --> Choose Radarr --> Prowlarr server (http://prowlarr:9696) --> Radarr server (http://radarr:7878) --> API Key --> Test and Save
-- Add application, Settings --> Apps --> Add application --> Choose Sonarr --> Prowlarr server (http://prowlarr:9696) --> Sonarr server (http://sonarr:8989) --> API Key --> Test and Save
-- This will add indexers in respective apps automatically.
-
-## Configure Cleanuparr
-
-Cleanuparr is optional, but an important set for my *arr stack, as it automatically cleans off the download folder and doesn't let it bloat with all the copied files from Sonarr and Radarr.
-
-For example you can setup a few rules so that it removes downloads that are stalled or slow from Deluge, you can also give it a rule so it seeds the downloads for only a set number of time and then remove the downloaded file from the download folder.
-
-When you first log into Cleanuparr (at http://your.server.ip:11011) you will be greeted with an initial setup request,
-Enter your credentials as you wish.
-
-We don't have a plex account since we are using Jellyfin, so we can skip the Plex setup.
-Next you can sign into the instance with the credentials you gave earlier.
-
-You will see a dashboard as follow:
-
-<img src="../../assets/cleanuparr-home.png" width=50% height=50% alt="cleanuparr's home screen">
-
-The first few things to do is to setup the media apps.
-Add an instance to Sonarr and Radarr with `sonarr` and `radarr` as URL's hostname instead of `localhost` (you can leave the external URL empty if you like) along with their respective API Keys.
-
-This will connect Cleanuparr to Sonarr and Radarr.
-Next you need to add the download client, use Deluge as client type and use `http://deluge:8112` as the URL for this setup (instead of `localhost`).
-
-This will connect Cleanuparr to the download client so that it can remove torrents that aren't needed.
-Next you can add the rules as you wish.
-Personally i use the Queue Cleaner with a stalled rule along with a slow download rule:
-
-<img src="../../assets/cleanuparr-stalled-rule.png" width=50% height=50% alt="cleanuparr's stalled rule">
-
-For the Download Cleaner, we enabled the `Label` plugin for Deluge in order to use this specifically.
-You can set a two different rules for the `tv-sonarr` category and `radarr` category and give them each a seed time as you wish, so that after a certain amount of time Cleanuparr will remove the torrent automatically.
-
-
-
-
-## Disclaimer  
-
-> Neither the author nor the developers of the code in this repository **condone or encourage** downloading, sharing, seeding, or peering of **copyrighted material**.  
-> Such activities are **illegal** under international laws.  
->
-> This project is intended for **educational purposes only**.  
+1. Сделай резервную копию конфигураций сервисов. При том же имени проекта `media-stack` Compose использует существующие тома настроек. Сохрани старый `.env` или заполни копию `.env.example` действующими логинами и паролями до запуска.
+2. Проверь, что фильмы, сериалы и аниме лежат под `MEDIA_ROOT`. Если активные торренты хранятся в другом месте, останови их перед переносом данных.
+3. После запуска поменяй у старых фильмов и сериалов корневые папки, если в Radarr или Sonarr остались пути `/downloads/...`. Выбирай новый корень по таблице выше.
+4. Для перенесённых торрентов укажи новое расположение через **Set location** в qBittorrent и выполни перепроверку файлов. Проверь настройки уже существующих клиентов загрузки в Radarr и Sonarr. Старые внешние тома пригодятся для сверки до окончания переноса.
