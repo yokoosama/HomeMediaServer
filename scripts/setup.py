@@ -565,7 +565,16 @@ def main():
             )
         configured_apps[name] = arr
     jellyfin = configure_jellyfin(jellyfin_user, jellyfin_password) if jellyfin_password else None
-    configure_seerr(configured_apps, jellyfin, jellyfin_user, jellyfin_password)
+    # Seerr is optional; do not prevent the launcher from publishing a configured
+    # Jellyfin on the LAN if Seerr fails after its readiness check.
+    try:
+        configure_seerr(configured_apps, jellyfin, jellyfin_user, jellyfin_password)
+    except HTTPError as error:
+        print(f"Seerr setup failed: HTTP {error.code} from {error.url}. "
+              "Continuing without Seerr. Check 'docker compose logs --tail 60 jellyseerr'.")
+    except (RuntimeError, OSError, ValueError, StopIteration, KeyError) as error:
+        print(f"Seerr setup failed: {error}. Continuing without Seerr. "
+              "Check 'docker compose logs --tail 60 jellyseerr'.")
 
     if tracker_user and tracker_password:
         try:
