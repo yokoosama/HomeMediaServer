@@ -8,3 +8,9 @@ __pycache__/
 /.media-server-start.lock
 /.media-server-update/
 /.jellyfin-backups/
+
+/AppHost/bin/
+/AppHost/obj/
+/AppHost.Tests/bin/
+/AppHost.Tests/obj/
+/aspire-output/

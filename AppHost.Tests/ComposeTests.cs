@@ -1,0 +1,163 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Xunit;
+
+namespace HomeMediaServer.AppHost.Tests;
+
+public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<PublishedCompose>
+{
+    [Fact]
+    public void CheckedInComposeMatchesAspirePublish()
+    {
+        Assert.Equal(File.ReadAllText(PublishedCompose.CheckedInFile), File.ReadAllText(compose.PublishedFile),
+            ignoreLineEndingDifferences: true);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task PublishedAndCheckedInComposeHaveEquivalentModels(bool useOverrides, bool allProfiles)
+    {
+        var expected = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides, allProfiles);
+        var actual = await compose.ReadModelAsync(compose.PublishedFile, useOverrides, allProfiles);
+
+        if (!JsonNode.DeepEquals(expected, actual))
+        {
+            var format = new JsonSerializerOptions { WriteIndented = true };
+            Assert.Equal(expected.ToJsonString(format), actual.ToJsonString(format));
+        }
+    }
+
+    [Fact]
+    public async Task PublishedComposePreservesTheExistingInstallation()
+    {
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: true);
+        Assert.Equal("media-stack", model["name"]!.GetValue<string>());
+
+        string[] persistentServices = ["jellyfin", "jellyseerr", "prowlarr", "qbittorrent", "radarr", "sonarr"];
+        foreach (var service in persistentServices)
+        {
+            var volume = service + "-config";
+            Assert.Equal("media-stack_" + volume, model["volumes"]![volume]!["name"]!.GetValue<string>());
+        }
+
+        // Setup and the optional services must be absent when Compose starts its default profile.
+        var defaults = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);
+        foreach (var service in new[] { "byparr", "setup", "updater" })
+        {
+            Assert.Null(defaults["services"]![service]);
+            Assert.Equal(service, Assert.Single(model["services"]![service]!["profiles"]!.AsArray())!.GetValue<string>());
+        }
+    }
+
+    [Fact]
+    public async Task PublishedComposeUsesWindowsOverridesWithoutCreatingMediaDirectories()
+    {
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: false);
+        var services = model["services"]!;
+        var movies = Assert.Single(services["jellyfin"]!["volumes"]!.AsArray(),
+            mount => mount!["target"]!.GetValue<string>() == "/library/movies");
+        Assert.Equal("E:/Home Media/Test Library/movies", movies!["source"]!.GetValue<string>());
+        Assert.True(movies["read_only"]!.GetValue<bool>());
+        Assert.False(movies["bind"]?["create_host_path"]?.GetValue<bool>() ?? false);
+
+        var dashboardPort = Assert.Single(services["dashboard"]!["ports"]!.AsArray())!;
+        Assert.Equal("192.0.2.10", dashboardPort["host_ip"]!.GetValue<string>());
+        Assert.Equal("18080", dashboardPort["published"]!.GetValue<string>());
+    }
+}
+
+public sealed class PublishedCompose : IAsyncLifetime
+{
+    private static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
+    private readonly DirectoryInfo output = Directory.CreateTempSubdirectory("home-media-compose-");
+
+    internal static string CheckedInFile => Path.Combine(Root, "docker-compose.yml");
+    internal string PublishedFile => Path.Combine(output.FullName, "docker-compose.yaml");
+    private string DefaultsFile => Path.Combine(output.FullName, "defaults.env");
+
+    public async Task InitializeAsync()
+    {
+        await File.WriteAllTextAsync(DefaultsFile, "");
+        await RunAsync("dotnet", ["aspire", "publish", "--output-path", output.FullName, "--non-interactive", "--nologo"]);
+    }
+
+    public Task DisposeAsync()
+    {
+        output.Delete(recursive: true);
+        return Task.CompletedTask;
+    }
+
+    internal async Task<JsonObject> ReadModelAsync(string composeFile, bool useOverrides, bool allProfiles)
+    {
+        var envFile = useOverrides ? Path.Combine(Root, "tests", "compose-overrides.env") : DefaultsFile;
+        List<string> args = ["compose", "--project-directory", Root, "--file", composeFile, "--env-file", envFile];
+        if (allProfiles)
+        {
+            args.AddRange(["--profile", "*"]);
+        }
+        args.AddRange(["config", "--format", "json"]);
+
+        var json = await RunAsync("docker", args, isolateComposeEnvironment: true);
+        var model = JsonNode.Parse(json)!.AsObject();
+        // Compose retains top-level extension fields, including templates for YAML anchors.
+        foreach (var extension in model.Select(property => property.Key).Where(key => key.StartsWith("x-", StringComparison.Ordinal)).ToArray())
+        {
+            model.Remove(extension);
+        }
+        return model;
+    }
+
+    private static async Task<string> RunAsync(string executable, IEnumerable<string> args, bool isolateComposeEnvironment = false)
+    {
+        var command = new ProcessStartInfo(executable)
+        {
+            WorkingDirectory = Root,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        foreach (var argument in args)
+        {
+            command.ArgumentList.Add(argument);
+        }
+
+        if (isolateComposeEnvironment)
+        {
+            // Environment variables from the shell take precedence over --env-file.
+            string[] runtimeVariables = ["PATH", "HOME", "USERPROFILE", "SystemRoot"];
+            foreach (var key in command.Environment.Keys.ToArray())
+            {
+                if (!runtimeVariables.Contains(key, StringComparer.OrdinalIgnoreCase))
+                {
+                    command.Environment.Remove(key);
+                }
+            }
+        }
+
+        using var process = Process.Start(command) ?? throw new InvalidOperationException($"Could not start {executable}.");
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        try
+        {
+            await process.WaitForExitAsync(timeout.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            throw new TimeoutException($"{executable} did not finish in three minutes.");
+        }
+
+        var result = await stdout;
+        var errors = await stderr;
+        Assert.True(process.ExitCode == 0, $"{executable} {string.Join(' ', args)} failed ({process.ExitCode}).\n{result}\n{errors}");
+        return result;
+    }
+}

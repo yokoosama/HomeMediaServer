@@ -97,28 +97,32 @@
           current = 'установка без Git';
         }
 
-        if (!upstream?.branch || !/^[\w.-]+\/[\w.-]+$/.test(upstream.repository)) {
-          available = 'ветка GitHub не настроена';
+        if (!/^[\w.-]+\/[\w.-]+$/.test(upstream?.repository)) {
+          available = 'репозиторий GitHub не настроен';
           return;
         }
 
         versionLabel.textContent = 'Текущая: ' + current + ' / Доступная: проверяем…';
-        const url = new URL('https://api.github.com/repos/' + upstream.repository + '/commits');
-        url.searchParams.set('sha', upstream.branch);
-        url.searchParams.set('per_page', '1');
+        const url = 'https://api.github.com/repos/' + upstream.repository + '/releases/latest';
         const result = await fetch(url, {
           cache: 'no-store',
           credentials: 'omit',
           referrerPolicy: 'no-referrer',
           signal: AbortSignal.timeout(6000),
         });
+        if (result.status === 404) {
+          available = 'релизов пока нет';
+          return;
+        }
         if (!result.ok) throw new Error();
 
-        const [latest] = await result.json();
-        if (!/^[a-f0-9]{40,64}$/.test(latest?.sha)) throw new Error();
-        available = latest.sha.slice(0, 7);
-        if (latest.sha === commit) available += ' · актуальная';
-        versionLabel.title = upstream.repository + ' · ' + upstream.branch;
+        const latest = await result.json();
+        if (latest.draft || latest.prerelease || !/^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(latest.tag_name)) {
+          throw new Error();
+        }
+        available = latest.tag_name;
+        if (latest.tag_name === tag) available += ' · актуальная';
+        versionLabel.title = upstream.repository + ' · GitHub Releases';
       } catch {
         // The dashboard still displays the installed revision if GitHub is unreachable.
       } finally {
