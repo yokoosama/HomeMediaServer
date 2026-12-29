@@ -64,6 +64,8 @@ RUTRACKER_PASSWORD=
 2. В **Prowlarr → Indexers** проверь появление RuTracker и при необходимости нажми **Test**. Другие каталоги можно подключить через **Add Indexer**. После синхронизации индексатор появится в приложениях, чьи категории он поддерживает.
 3. Если нужно открыть **qBittorrent**, возьми логин и пароль из `QBITTORRENT_USER` и `QBITTORRENT_PASSWORD` в `.env`. Путь загрузок в **Tools → Options → Downloads** должен быть `/data/torrents`.
 
+Настройки **Jellyfin Enhanced** хранятся в [`config/jellyfin/enhanced.json`](config/jellyfin/enhanced.json). Если задан `JELLYFIN_ADMIN_PASSWORD`, запуск применяет этот файл, устанавливает плагин при необходимости и берёт API-ключ из конфигурации Seerr. После сообщения `Jellyfin Enhanced: Seerr search configured` обнови веб-страницу Jellyfin и найди фильм, которого нет в медиатеке. Запрос отправляется от связанной учётной записи Seerr с правом **Request**.
+
 Radarr и Sonarr импортируют завершённые загрузки в медиатеку. Скрипт включает **Remove Completed** в их активных подключениях к qBittorrent внутри стека. После успешного импорта исходник удаляется из `torrents`, когда раздача достигла установленного лимита и остановилась. Файл в `movies`, `tvshows` или `anime` остаётся.
 
 Проверь, что в настройках раздачи есть цель по времени или коэффициенту, а qBittorrent по достижении цели выполняет **Stop torrent**. Цели раздачи скрипт не меняет. Если глобальный **Completed Download Handling** отключён в Radarr или Sonarr, включи его в **Settings → Download Clients**. [Условия удаления в Radarr](https://wiki.servarr.com/radarr/settings#completed-download-handling) · [Условия удаления в Sonarr](https://wiki.servarr.com/sonarr/settings#completed-download-handling)

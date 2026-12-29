@@ -200,6 +200,18 @@ try {
             }
             docker compose run --rm --no-deps setup
             if ($LASTEXITCODE -ne 0) { throw 'Integration setup failed. The media services are still running.' }
+            if ($setupEnv.JELLYFIN_ADMIN_PASSWORD) {
+                docker compose run --rm --no-deps -T setup python -u /setup.py setup-jellyfin-enhanced
+                if ($LASTEXITCODE -eq 10) {
+                    docker compose restart jellyfin
+                    if ($LASTEXITCODE -eq 0) {
+                        docker compose run --rm --no-deps -T setup python -u /setup.py configure-jellyfin-enhanced
+                    }
+                }
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Warning 'Jellyfin Enhanced setup did not complete. Check the message above.'
+                }
+            }
         }
         finally {
             $env:QBITTORRENT_INITIAL_PASSWORD = $previousPassword

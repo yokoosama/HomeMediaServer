@@ -546,6 +546,67 @@ def configure_seerr(apps, jellyfin=None, username=None, password=None):
     print("Seerr: service connections configured")
 
 
+def configure_jellyfin_enhanced(*, install=True):
+    desired_file = JELLYFIN_CONFIG_DIR / "enhanced.json"
+    if not desired_file.is_file():
+        return 0
+    integration = json.loads(desired_file.read_text(encoding="utf-8-sig"))
+    repository_url = integration["repositoryUrl"]
+    plugin_name = "Jellyfin Enhanced"
+    plugin_id = "f69e946a-4b3c-4e9a-8f0a-8d7c1b2c4d9b"
+    settings = json.loads(Path("/configs/seerr/settings.json").read_text())
+    key = settings["main"]["apiKey"]
+    linked = request_json("http://jellyseerr:5055/api/v1/settings/jellyfin", headers={"X-Api-Key": key})
+
+    with jellyfin_session(os.environ["JELLYFIN_ADMIN_USER"],
+                          os.environ["JELLYFIN_ADMIN_PASSWORD"]) as (request, server_id):
+        if linked.get("serverId") != server_id:
+            raise RuntimeError("Seerr must be linked to this Jellyfin server")
+
+        def find_plugin():
+            return next((plugin for plugin in request("Plugins")
+                         if plugin["Id"] == plugin_id and plugin["Status"] != "Superseded"), None)
+
+        plugin = find_plugin()
+        if plugin is None and install:
+            repositories = request("Repositories")
+            repository = next((item for item in repositories if item["Url"] == repository_url), None)
+            if repository is None:
+                repositories.append({"Name": plugin_name, "Url": repository_url, "Enabled": True})
+                request("Repositories", repositories)
+            elif not repository["Enabled"]:
+                raise RuntimeError("The Jellyfin Enhanced repository is disabled")
+            query = urlencode({"repositoryUrl": repository_url, "assemblyGuid": plugin_id})
+            request(f"Packages/Installed/Jellyfin%20Enhanced?{query}", method="POST", timeout=90)
+
+            def wait_for_installation():
+                installed = find_plugin()
+                if installed is None:
+                    raise OSError("Jellyfin Enhanced has not finished installing")
+                return installed
+
+            plugin = wait_for(wait_for_installation, plugin_name)
+
+        if plugin is None:
+            raise RuntimeError("Jellyfin Enhanced was not found after restart")
+        if plugin["Status"] == "Restart" and install:
+            return 10
+        if plugin["Status"] != "Active":
+            raise RuntimeError(f"Jellyfin Enhanced has status {plugin['Status']}")
+
+        route = f"Plugins/{plugin_id}/Configuration"
+        config = request(route)
+        desired = dict(integration["settings"], JellyseerrApiKey=key)
+        # Preserve the JSON property spelling returned by the Jellyfin API.
+        names = {name.lower(): name for name in config}
+        updates = {names.get(name.lower(), name): value for name, value in desired.items()}
+        if any(config.get(name) != value for name, value in updates.items()):
+            config.update(updates)
+            request(route, config)
+        print("Jellyfin Enhanced: Seerr search configured")
+        return 0
+
+
 def main():
     qbit_password = os.environ["QBITTORRENT_PASSWORD"]
     jellyfin_password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
@@ -623,10 +684,15 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["export-jellyfin"]:
             export_jellyfin()
+        elif sys.argv[1:] in (["setup-jellyfin-enhanced"], ["configure-jellyfin-enhanced"]):
+            try:
+                raise SystemExit(configure_jellyfin_enhanced(install=sys.argv[1] == "setup-jellyfin-enhanced"))
+            except (HTTPError, RuntimeError, OSError, ValueError, KeyError) as error:
+                raise SystemExit(f"Jellyfin Enhanced setup failed: {error}") from None
         elif len(sys.argv) == 1:
             main()
         else:
-            raise RuntimeError("Expected no arguments or export-jellyfin")
+            raise RuntimeError("Unknown setup command")
     except HTTPError as error:
         raise SystemExit(f"Setup failed: HTTP {error.code} from {error.url}") from None
     except (RuntimeError, OSError, ValueError, StopIteration) as error:
