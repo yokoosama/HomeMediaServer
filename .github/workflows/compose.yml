@@ -1,14 +1,14 @@
-name: CI and Release
+name: CI
 
 on:
   pull_request:
   push:
-  workflow_dispatch:
+    branches: [main]
+  workflow_call:
     inputs:
-      version:
-        description: Stable release tag, such as v1.2.3
-        required: true
-        type: string
+      package_launchers:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,6 +28,10 @@ jobs:
         run: dotnet tool restore
       - name: Test Aspire and published Compose
         run: dotnet test AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj
+      - name: Test launcher workflow
+        run: |
+          dotnet build Launcher/HomeMediaServer.Launcher.csproj
+          bash tests/test_launcher.sh "$PWD/Launcher/bin/Debug/net10.0/home-media-server"
       - name: Test setup
         run: python -m unittest discover -s tests -v
 
@@ -39,37 +43,38 @@ jobs:
         shell: powershell
         run: ./tests/test_media_release.ps1
 
-  release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [verify, updater]
-    runs-on: ubuntu-latest
-    concurrency: home-media-server-release
-    permissions:
-      contents: write
+  launcher:
+    name: Launcher (${{ matrix.runtime }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runtime: win-x64, runner: windows-latest, executable: home-media-server.exe }
+          - { runtime: win-arm64, runner: windows-11-arm, executable: home-media-server.exe }
+          - { runtime: linux-x64, runner: ubuntu-latest, executable: home-media-server }
+          - { runtime: linux-arm64, runner: ubuntu-24.04-arm, executable: home-media-server }
+          - { runtime: osx-x64, runner: macos-15-intel, executable: home-media-server }
+          - { runtime: osx-arm64, runner: macos-latest, executable: home-media-server }
     steps:
       - uses: actions/checkout@v4
-      - name: Package and publish release
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish and smoke-test the self-contained launcher
+        shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
+          RUNTIME: ${{ matrix.runtime }}
+          EXECUTABLE: ${{ matrix.executable }}
         run: |
-          set -euo pipefail
-          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]; then
-            echo "Version must be a stable vX.Y.Z tag." >&2
-            exit 1
-          fi
-          existing_tag=$(git ls-remote --tags origin "refs/tags/$VERSION")
-          if [[ -n "$existing_tag" ]]; then
-            echo "Tag $VERSION already exists." >&2
-            exit 1
-          fi
-
-          package=$(mktemp -d)
-          git archive "$GITHUB_SHA" -- .env.example .gitignore LICENSE README.md \
-            docker-compose.yml Start-MediaServer.cmd Start-MediaServer.ps1 Export-Jellyfin.cmd \
-            config dashboard scripts updater | tar -x -C "$package"
-          jq -n --arg tag "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
-            '{tag: $tag, commit: $commit, repository: $repository}' > "$package/release-version.json"
-          archive="$RUNNER_TEMP/HomeMediaServer-$VERSION.zip"
-          (cd "$package" && zip -q -r "$archive" .)
-          gh release create "$VERSION" "$archive" --target "$GITHUB_SHA" --latest --generate-notes
+          dotnet publish Launcher/HomeMediaServer.Launcher.csproj -c Release -r "$RUNTIME" \
+            --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:DebugType=none -o launcher-bundle
+          test -f "launcher-bundle/$EXECUTABLE"
+          "launcher-bundle/$EXECUTABLE" --help
+      - uses: actions/upload-artifact@v4
+        if: inputs.package_launchers
+        with:
+          name: launcher-${{ matrix.runtime }}
+          path: launcher-bundle/${{ matrix.executable }}
+          if-no-files-found: error
