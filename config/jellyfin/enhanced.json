@@ -1,0 +1,8 @@
+{
+  "repositoryUrl": "https://raw.githubusercontent.com/n00bcodr/jellyfin-plugins/main/manifest.json",
+  "settings": {
+    "JellyseerrEnabled": true,
+    "JellyseerrUrls": "http://jellyseerr:5055",
+    "JellyseerrShowSearchResults": true
+  }
+}
