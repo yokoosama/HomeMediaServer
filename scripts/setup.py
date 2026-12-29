@@ -60,6 +60,28 @@ class Arr:
         self.request(route, payload, timeout=90)
 
 
+def enable_completed_torrent_cleanup(arr):
+    clients = arr.request("downloadclient")
+    local_clients = [
+        client for client in clients
+        if client["implementation"].lower() == "qbittorrent"
+        and client.get("enable")
+        and any(field["name"].lower() == "host"
+                and str(field.get("value")).lower() == "qbittorrent"
+                for field in client["fields"])
+    ]
+    for client in local_clients:
+        if not client.get("removeCompletedDownloads"):
+            client["removeCompletedDownloads"] = True
+            arr.request(f"downloadclient/{client['id']}", client, method="PUT", timeout=90)
+            print(f"{arr.service}: enabled Remove Completed for {client['name']}")
+
+    if local_clients:
+        config = arr.request("config/downloadclient")
+        if config.get("enableCompletedDownloadHandling") is False:
+            print(f"{arr.service}: Completed Download Handling is disabled. Enable it for cleanup to run.")
+
+
 def configure_arr_login(arr, username, password):
     config = arr.request("config/host")
     if config.get("username") or config.get("authenticationMethod") not in {"none", "forms"}:
@@ -556,8 +578,9 @@ def main():
                 "downloadclient", "QBittorrent", "qBittorrent",
                 {"host": "qbittorrent", "port": 5080, "username": os.environ["QBITTORRENT_USER"],
                  "password": qbit_password, category_field: name},
-                enable=True,
+                enable=True, removeCompletedDownloads=True,
             )
+            enable_completed_torrent_cleanup(arr)
             prowlarr.add_integration(
                 "applications", name, name.capitalize(),
                 {"prowlarrurl": prowlarr.url, "baseurl": arr.url, "apikey": arr.key},
