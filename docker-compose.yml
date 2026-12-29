@@ -162,6 +162,8 @@ services:
       - jellyseerr
       - jellyfin
     environment:
+      ARR_ADMIN_USERNAME: ${ARR_ADMIN_USERNAME:-}
+      ARR_ADMIN_PASSWORD: ${ARR_ADMIN_PASSWORD:-}
       RUTRACKER_USERNAME: ${RUTRACKER_USERNAME:-}
       RUTRACKER_PASSWORD: ${RUTRACKER_PASSWORD:-}
       QBITTORRENT_USER: ${QBITTORRENT_USER:-admin}

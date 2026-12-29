@@ -58,6 +58,31 @@ class Arr:
         self.request(route, payload, timeout=90)
 
 
+def configure_arr_login(arr, username, password):
+    config = arr.request("config/host")
+    if config.get("username") or config.get("authenticationMethod") not in {"none", "forms"}:
+        return
+
+    started_at = arr.request("system/status")["startTime"]
+    config.update(
+        authenticationMethod="forms",
+        authenticationRequired="enabled",
+        username=username,
+        password=password,
+        passwordConfirmation=password,
+    )
+    arr.request(f"config/host/{config['id']}", config, method="PUT")
+    arr.request("system/restart", method="POST")
+
+    def check_restarted():
+        status = arr.request("system/status")
+        if status["startTime"] == started_at or status["authentication"] != "forms":
+            raise OSError("the service has not restarted with forms authentication yet")
+
+    wait_for(check_restarted, arr.service)
+    print(f"{arr.service}: web login configured")
+
+
 def set_provider_fields(provider, values):
     fields = {field["name"].lower(): field for field in provider["fields"]}
     if missing := values.keys() - fields.keys():
@@ -372,6 +397,8 @@ def main():
     jellyfin_user = os.environ["JELLYFIN_ADMIN_USER"]
     tracker_user = os.environ["RUTRACKER_USERNAME"].strip()
     tracker_password = os.environ["RUTRACKER_PASSWORD"]
+    arr_user = os.environ.get("ARR_ADMIN_USERNAME") or jellyfin_user
+    arr_password = os.environ.get("ARR_ADMIN_PASSWORD") or jellyfin_password
     prowlarr = None
     if qbit_password:
         print("qBittorrent: configuring access and download paths")
@@ -418,6 +445,13 @@ def main():
             print("RuTracker setup failed. Check Prowlarr System > Logs and the Byparr container.")
     elif tracker_user or tracker_password:
         print("RuTracker setup skipped: set both RUTRACKER_USERNAME and RUTRACKER_PASSWORD in .env.")
+
+    if arr_password:
+        if prowlarr is None:
+            prowlarr = wait_for(lambda: Arr("prowlarr", 9696, "v1"), "Prowlarr")
+        for arr in (*configured_apps.values(), prowlarr):
+            configure_arr_login(arr, arr_user, arr_password)
+
 
 
 if __name__ == "__main__":

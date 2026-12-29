@@ -118,7 +118,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not read setup configuration.' }
     $setupEnv = $setupConfig.services.setup.environment
     if ($setupEnv.QBITTORRENT_PASSWORD -or $setupEnv.JELLYFIN_ADMIN_PASSWORD -or
-        $setupEnv.RUTRACKER_USERNAME -or $setupEnv.RUTRACKER_PASSWORD) {
+        $setupEnv.ARR_ADMIN_PASSWORD -or $setupEnv.RUTRACKER_USERNAME -or $setupEnv.RUTRACKER_PASSWORD) {
         $previousPassword = $env:QBITTORRENT_INITIAL_PASSWORD
         try {
             $initialPassword = $setupEnv.QBITTORRENT_INITIAL_PASSWORD
