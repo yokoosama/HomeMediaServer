@@ -1,4 +1,4 @@
-param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater)
+param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater, [switch]$BackupJellyfin, [string]$RestoreJellyfin)
 
 $ErrorActionPreference = 'Stop'
 $autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
@@ -74,6 +74,74 @@ try {
     }
 
     $envPath = Join-Path $PSScriptRoot '.env'
+    if ($RestoreJellyfin) {
+        if (-not (Test-Path -LiteralPath $envPath)) {
+            throw 'Restore requires an existing .env and a running Jellyfin server.'
+        }
+        if ($RestoreJellyfin -cnotmatch '^jellyfin-backup-[0-9]{14}\.zip$') {
+            throw 'Invalid Jellyfin backup archive name.'
+        }
+        $backupPath = Join-Path $PSScriptRoot '.jellyfin-backups'
+        $source = Get-Item -LiteralPath (Join-Path $backupPath $RestoreJellyfin)
+        if ($source.PSIsContainer -or ($source.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Select a local Jellyfin backup ZIP.'
+        }
+        $container = docker compose ps -q jellyfin
+        if ($LASTEXITCODE -ne 0 -or -not $container) { throw 'Jellyfin is not running.' }
+
+        $backupDir = '/config/data/data/backups'
+        $temporary = "$backupDir/$RestoreJellyfin.$([Guid]::NewGuid().ToString('N')).partial"
+        docker compose exec -T jellyfin mkdir -p $backupDir
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the backup directory in Jellyfin.' }
+        try {
+            docker compose cp $source.FullName "jellyfin:${temporary}"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not copy the archive to Jellyfin.' }
+            docker compose exec -T jellyfin mv -f $temporary "$backupDir/$RestoreJellyfin"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not place the archive in the Jellyfin backup directory.' }
+        }
+        finally {
+            docker compose exec -T jellyfin rm -f $temporary
+        }
+        $requestedAt = [DateTimeOffset]::UtcNow.ToString('o')
+        docker compose run --rm --no-deps -T setup python /setup.py restore-jellyfin $RestoreJellyfin
+        if ($LASTEXITCODE -ne 0) { throw 'Jellyfin did not accept the restore request.' }
+
+        $deadline = (Get-Date).AddMinutes(15)
+        do {
+            $restoreLog = docker logs --since $requestedAt $container
+            if ($LASTEXITCODE -eq 0 -and ($restoreLog -join "`n") -match
+                '(?s)Restored Jellyfin system from .*?Main: Startup complete') {
+                return
+            }
+            Start-Sleep -Seconds 3
+        } while ((Get-Date) -lt $deadline)
+        throw 'Jellyfin accepted the archive but did not confirm a successful restore and startup. Check the Jellyfin container logs.'
+    }
+    if ($BackupJellyfin) {
+        if (-not (Test-Path -LiteralPath $envPath)) {
+            throw 'Backup requires an existing .env and a running Jellyfin server.'
+        }
+        $target = Join-Path $PSScriptRoot '.jellyfin-backups'
+        [IO.Directory]::CreateDirectory($target) | Out-Null
+        $result = docker compose run --rm --no-deps -T setup python /setup.py backup-jellyfin
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create Jellyfin backup.' }
+        $archive = ($result -join "`n").Trim()
+        if ($archive -cnotmatch '^/config/data/(?:data/)?backups/jellyfin-backup-[0-9]{14}\.zip$') {
+            throw 'Jellyfin returned an unexpected backup archive path.'
+        }
+        $destination = Join-Path $target ([IO.Path]::GetFileName($archive))
+        $temporary = "$destination.$([Guid]::NewGuid().ToString('N')).partial"
+        try {
+            docker compose cp "jellyfin:${archive}" $temporary
+            if ($LASTEXITCODE -ne 0) { throw 'Could not copy Jellyfin backup to the host.' }
+            [IO.File]::Move($temporary, $destination)
+        }
+        finally {
+            [IO.File]::Delete($temporary)
+        }
+        Write-Host "Jellyfin backup saved to $destination"
+        return
+    }
     if ($ExportJellyfin) {
         if (-not (Test-Path -LiteralPath $envPath)) {
             throw 'Export requires an existing .env and a running Jellyfin server.'
@@ -88,6 +156,10 @@ try {
         [IO.File]::WriteAllText((Join-Path $target 'branding.json'), ($branding + "`n"), $utf8)
         [IO.File]::WriteAllText((Join-Path $target 'custom.css'), [string]$snapshot.css, $utf8)
         [IO.File]::WriteAllText((Join-Path $target 'user.json'), ($preferences + "`n"), $utf8)
+        $libraries = $snapshot.libraries | ConvertTo-Json -Depth 20
+        [IO.File]::WriteAllText((Join-Path $target 'libraries.json'), ($libraries + "`n"), $utf8)
+        $server = $snapshot.server | ConvertTo-Json -Depth 30
+        [IO.File]::WriteAllText((Join-Path $target 'server.json'), ($server + "`n"), $utf8)
         Write-Host "Exported Jellyfin preferences to $target"
         return
     }

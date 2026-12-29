@@ -18,8 +18,8 @@
     .health-dot[data-state="offline"] { background: #fb7185; }
     section { margin-top: 2rem; }
     form { display: flex; flex-wrap: wrap; gap: .6rem; }
-    input, button { font: inherit; padding: .65rem .85rem; border: 1px solid #35445c; border-radius: .55rem; }
-    input { background: #1b2537; color: inherit; }
+    input, select, button { font: inherit; padding: .65rem .85rem; border: 1px solid #35445c; border-radius: .55rem; }
+    input, select { background: #1b2537; color: inherit; }
     button { background: #80d8ea; color: #101520; cursor: pointer; }
     button:disabled { opacity: .65; cursor: default; }
     output { display: block; margin-top: .75rem; color: #bbcae0; }
@@ -42,6 +42,10 @@
         <input type="password" aria-label="Пароль обновления" placeholder="Пароль обновления" required>
         <button type="submit" value="update">Обновить сервер</button>
         <button type="submit" value="export" hidden>Экспортировать настройки Jellyfin</button>
+        <button type="submit" value="backup" hidden>Создать резервную копию Jellyfin</button>
+        <button type="submit" value="list-backups" hidden>Выбрать резервную копию</button>
+        <select id="jellyfin-backup" aria-label="Архив Jellyfin" hidden></select>
+        <button type="submit" value="restore" hidden>Восстановить Jellyfin</button>
       </form>
       <output aria-live="polite"></output>
     </section>
@@ -128,15 +132,16 @@
       const form = updater.querySelector('form');
       const password = updater.querySelector('input');
       const buttons = updater.querySelectorAll('button[type="submit"]');
-      const exportButton = updater.querySelector('button[value="export"]');
-      const updateButton = updater.querySelector('button[value="update"]');
       const status = updater.querySelector('output');
+      const archives = updater.querySelector('#jellyfin-backup');
+      const restoreButton = updater.querySelector('button[value="restore"]');
       let pending = false;
 
       function show(result) {
         status.textContent = result.message;
         const busy = ['queued', 'running', 'offline'].includes(result.state);
         buttons.forEach(button => { button.disabled = busy; });
+        archives.disabled = busy;
       }
 
       async function refresh() {
@@ -150,8 +155,12 @@
           if (!response.ok) throw new Error();
           const result = await response.json();
           updater.hidden = false;
-          exportButton.hidden = !result.actions?.includes('export');
-          updateButton.hidden = !(result.actions ?? ['update']).includes('update');
+          const actions = result.actions ?? ['update'];
+          buttons.forEach(button => {
+            const capability = button.value === 'list-backups' ? 'restore' : button.value;
+            button.hidden = !actions.includes(capability) || (button === restoreButton && !archives.options.length);
+          });
+          archives.hidden = restoreButton.hidden;
           if (!pending) show(result);
         } catch {
           if (!pending) show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
@@ -160,25 +169,36 @@
 
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        const action = event.submitter?.value === 'export' ? 'export' : 'update';
+        const action = event.submitter?.value ?? 'update';
         if (action === 'export' && !confirm('Сохранить текущие настройки Jellyfin в config/jellyfin вместо предыдущего экспорта?')) return;
+        if (action === 'restore' && (!archives.value || !confirm(
+          'Восстановить Jellyfin из ' + archives.value + '? Текущая база будет заменена, а Jellyfin перезапустится.'
+        ))) return;
+        let keepPassword = false;
         pending = true;
         buttons.forEach(button => { button.disabled = true; });
         try {
           const response = await fetch('/api/update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password: password.value, action })
+            body: JSON.stringify({ password: password.value, action, archive: action === 'restore' ? archives.value : undefined })
           });
           if (response.status === 429) {
             show({ message: 'Слишком много попыток. Подожди немного и повтори вход.' });
+          } else if (action === 'list-backups' && response.ok) {
+            const result = await response.json();
+            archives.replaceChildren(...result.backups.map(name => new Option(name, name)));
+            restoreButton.hidden = !archives.options.length;
+            archives.hidden = restoreButton.hidden;
+            keepPassword = Boolean(archives.options.length);
+            show({ message: keepPassword ? 'Выбери ZIP и нажми «Восстановить Jellyfin».' : 'В .jellyfin-backups пока нет резервных копий.' });
           } else {
             show(await response.json());
           }
         } catch {
           show({ state: 'offline', message: 'Не удалось отправить запрос серверу.' });
         } finally {
-          password.value = '';
+          if (!keepPassword) password.value = '';
           pending = false;
         }
       });
