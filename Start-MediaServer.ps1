@@ -1,4 +1,4 @@
-param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater)
+param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater, [string]$ExportDirectory)
 
 $ErrorActionPreference = 'Stop'
 $autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
@@ -81,7 +81,8 @@ try {
         $snapshotJson = docker compose run --rm --no-deps -T setup python /setup.py export-jellyfin
         if ($LASTEXITCODE -ne 0) { throw 'Could not export Jellyfin preferences.' }
         $snapshot = ($snapshotJson -join "`n") | ConvertFrom-Json
-        $target = Join-Path $PSScriptRoot 'config/jellyfin'
+        $target = if ($ExportDirectory) { $ExportDirectory } else { Join-Path $PSScriptRoot 'config/jellyfin' }
+        [IO.Directory]::CreateDirectory($target) | Out-Null
         $branding = $snapshot.branding | ConvertTo-Json -Depth 10
         $preferences = $snapshot.user | ConvertTo-Json -Depth 10
         [IO.File]::WriteAllText((Join-Path $target 'branding.json'), ($branding + "`n"), $utf8)
