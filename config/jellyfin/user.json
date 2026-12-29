@@ -1,0 +1,26 @@
+{
+    "configuration":  {
+                          "DisplayCollectionsView":  false,
+                          "DisplayMissingEpisodes":  true,
+                          "EnableNextEpisodeAutoPlay":  true,
+                          "HidePlayedInLatest":  true,
+                          "PlayDefaultAudioTrack":  true,
+                          "RememberAudioSelections":  true,
+                          "RememberSubtitleSelections":  true,
+                          "SubtitleLanguagePreference":  "",
+                          "SubtitleMode":  "Default"
+                      },
+    "display":  {
+                    "ScrollDirection":  "Horizontal",
+                    "ShowBackdrop":  true,
+                    "ShowSidebar":  false
+                },
+    "web":  {
+                "dashboardTheme":  "dark",
+                "enableNextVideoInfoOverlay":  "False",
+                "skipBackLength":  "10000",
+                "skipForwardLength":  "30000",
+                "tvhome":  null,
+                "useEpisodeImagesInNextUpAndResume":  "true"
+            }
+}
