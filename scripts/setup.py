@@ -142,8 +142,15 @@ def configure_qbittorrent(user, password, initial_password):
             raise
 
     authorized = wait_for(lambda: login(password), "qBittorrent")
-    if not authorized and not (initial_password and login(initial_password)):
-        raise RuntimeError("qBittorrent login failed. Check QBITTORRENT_PASSWORD and the temporary password.")
+    if not authorized:
+        if not initial_password or initial_password == password:
+            raise RuntimeError(
+                "qBittorrent rejected QBITTORRENT_PASSWORD. For a fresh install, leave "
+                "QBITTORRENT_INITIAL_PASSWORD empty for auto-detection or use the temporary password from "
+                "'docker compose logs qbittorrent'. For an existing install, use its current password."
+            )
+        if not login(initial_password):
+            raise RuntimeError("qBittorrent rejected both passwords. Check the latest container logs for a new temporary password.")
 
     preferences = json.loads(request("app/preferences"))
     if preferences["save_path"].rstrip("/") != "/data/torrents":

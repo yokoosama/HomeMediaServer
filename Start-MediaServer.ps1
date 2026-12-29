@@ -101,7 +101,9 @@ try {
         $setupEnv.RUTRACKER_USERNAME -or $setupEnv.RUTRACKER_PASSWORD) {
         $previousPassword = $env:QBITTORRENT_INITIAL_PASSWORD
         try {
-            if ($setupEnv.QBITTORRENT_PASSWORD -and -not $setupEnv.QBITTORRENT_INITIAL_PASSWORD) {
+            $initialPassword = $setupEnv.QBITTORRENT_INITIAL_PASSWORD
+            if ($setupEnv.QBITTORRENT_PASSWORD -and
+                (-not $initialPassword -or $initialPassword -ceq $setupEnv.QBITTORRENT_PASSWORD)) {
                 $logs = docker compose logs --no-color qbittorrent
                 $temporaryPasswords = [regex]::Matches(($logs -join "`n"), 'temporary password is provided for this session:\s*(\S+)')
                 if ($temporaryPasswords.Count -gt 0) {
