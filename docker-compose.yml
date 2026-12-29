@@ -184,6 +184,7 @@ services:
       SEERR_SONARR_ANIME_PROFILE: ${SEERR_SONARR_ANIME_PROFILE:-}
     volumes:
       - ./scripts/setup.py:/setup.py:ro
+      - ./config/jellyfin:/desired/jellyfin:ro
       - radarr-config:/configs/radarr:ro
       - sonarr-config:/configs/sonarr:ro
       - prowlarr-config:/configs/prowlarr:ro

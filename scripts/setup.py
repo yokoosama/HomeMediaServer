@@ -234,6 +234,35 @@ def request_json(url, payload=None, *, method=None, headers=None, timeout=30):
     return json.loads(body) if body else None
 
 
+def apply_jellyfin_branding(request):
+    folder = Path("/desired/jellyfin")
+    branding_file = folder / "branding.json"
+    css_file = folder / "custom.css"
+    desired = json.loads(branding_file.read_text(encoding="utf-8-sig")) if branding_file.is_file() else {}
+    field_types = {"LoginDisclaimer": str, "SplashscreenEnabled": bool}
+    if not isinstance(desired, dict) or any(
+        name not in field_types or not isinstance(value, field_types[name])
+        for name, value in desired.items()
+    ):
+        raise RuntimeError("config/jellyfin/branding.json accepts LoginDisclaimer (string) and SplashscreenEnabled (boolean)")
+    if css_file.is_file():
+        desired["CustomCss"] = css_file.read_text(encoding="utf-8-sig")
+    if not desired:
+        return
+
+    route = "System/Configuration/Branding"
+    current = request(route)
+    if any(current.get(name) != value for name, value in desired.items()):
+        updated = {
+            "LoginDisclaimer": current.get("LoginDisclaimer"),
+            "CustomCss": current.get("CustomCss"),
+            "SplashscreenEnabled": current["SplashscreenEnabled"],
+        }
+        updated.update(desired)
+        request(route, updated)
+        print("Jellyfin: branding applied")
+
+
 def configure_jellyfin(username, password):
     base = "http://jellyfin:8096"
     headers = {
@@ -288,6 +317,7 @@ def configure_jellyfin(username, password):
         request(f"Library/VirtualFolders?{query}", {}, method="POST")
         selected_names.add(name)
 
+    apply_jellyfin_branding(request)
     request("Sessions/Logout", method="POST")
     print("Jellyfin: libraries configured")
     return status["Id"], selected_names
@@ -359,15 +389,29 @@ def configure_seerr(apps, jellyfin=None, username=None, password=None):
         external_url = f"http://{host}:{port}{arr.base_path}"
         route = f"settings/{service}"
         instances = request(route, key=key)
-        for instance in instances:
-            if instance["hostname"] == service and instance.get("externalUrl") != external_url:
-                instance["externalUrl"] = external_url
+        is_radarr = service == "radarr"
+        profile_variable = f"SEERR_{service.upper()}_PROFILE"
+        anime_variable = "SEERR_SONARR_ANIME_PROFILE"
+        managed = [instance for instance in instances if instance["hostname"] == service]
+        default = next((instance for instance in managed if instance["isDefault"] and not instance["is4k"]), None)
+        profile_settings = {}
+        if default is not None and os.environ[profile_variable]:
+            profile = quality_profile(arr, profile_variable)
+            profile_settings.update(activeProfileId=profile["id"], activeProfileName=profile["name"])
+        if default is not None and not is_radarr and os.environ[anime_variable]:
+            anime = quality_profile(arr, anime_variable)
+            profile_settings.update(activeAnimeProfileId=anime["id"], activeAnimeProfileName=anime["name"])
+        for instance in managed:
+            changes = {"externalUrl": external_url}
+            if instance is default:
+                changes.update(profile_settings)
+            if any(instance.get(name) != value for name, value in changes.items()):
+                instance.update(changes)
                 request(f"{route}/{instance['id']}", instance, method="PUT", key=key)
         if jellyfin is None or instances:
             continue
 
-        is_radarr = service == "radarr"
-        profile = quality_profile(arr, f"SEERR_{service.upper()}_PROFILE")
+        profile = quality_profile(arr, profile_variable)
         payload = {
             "name": service.capitalize(), "hostname": service, "port": 7878 if is_radarr else 8989,
             "apiKey": arr.key, "useSsl": False, "baseUrl": arr.base_path, "externalUrl": external_url,
