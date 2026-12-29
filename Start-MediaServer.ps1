@@ -83,7 +83,11 @@ try {
     }
 
     docker compose up -d --wait --wait-timeout 180
-    if ($LASTEXITCODE -ne 0) { throw 'Compose could not start the media stack.' }
+    if ($LASTEXITCODE -ne 0) {
+        $composeExitCode = $LASTEXITCODE
+        docker compose ps --all
+        throw "Docker Compose exited with code $composeExitCode. See the Docker error and service statuses above."
+    }
 
     docker compose up -d --no-deps byparr
     if ($LASTEXITCODE -ne 0) {
