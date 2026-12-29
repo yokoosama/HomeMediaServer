@@ -76,24 +76,51 @@
     refreshServiceHealth();
 
     const versionLabel = document.querySelector('#version');
-    async function refreshVersion() {
+    async function showVersions() {
+      let current = 'не определена';
+      let available = 'не удалось проверить';
       try {
         const response = await fetch('/api/version', { cache: 'no-store' });
-        if (!response.ok) return;
-        const { commit, tag, modified } = await response.json();
-        if (!commit) {
-          versionLabel.textContent = 'Установка без Git';
+        if (!response.ok) throw new Error();
+        const { commit, tag, modified, upstream } = await response.json();
+
+        if (commit) {
+          const shortCommit = commit.slice(0, 7);
+          current = tag ? tag + ' (' + shortCommit + ')' : shortCommit;
+          if (modified) current += ' · есть локальные изменения';
+        } else {
+          current = 'установка без Git';
+        }
+
+        if (!upstream?.branch || !/^[\w.-]+\/[\w.-]+$/.test(upstream.repository)) {
+          available = 'ветка GitHub не настроена';
           return;
         }
-        const label = tag ? tag + ' (' + commit.slice(0, 7) + ')' : commit.slice(0, 7);
-        versionLabel.textContent = 'Версия ' + label + (modified ? ' · есть локальные изменения' : '');
-        versionLabel.title = commit;
+
+        versionLabel.textContent = 'Текущая: ' + current + ' / Доступная: проверяем…';
+        const url = new URL('https://api.github.com/repos/' + upstream.repository + '/commits');
+        url.searchParams.set('sha', upstream.branch);
+        url.searchParams.set('per_page', '1');
+        const result = await fetch(url, {
+          cache: 'no-store',
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
+          signal: AbortSignal.timeout(6000),
+        });
+        if (!result.ok) throw new Error();
+
+        const [latest] = await result.json();
+        if (!/^[a-f0-9]{40,64}$/.test(latest?.sha)) throw new Error();
+        available = latest.sha.slice(0, 7);
+        if (latest.sha === commit) available += ' · актуальная';
+        versionLabel.title = upstream.repository + ' · ' + upstream.branch;
       } catch {
-        // Keep the last version visible during a dashboard restart.
+        // The dashboard still displays the installed revision if GitHub is unreachable.
+      } finally {
+        versionLabel.textContent = 'Текущая: ' + current + ' / Доступная: ' + available;
       }
     }
-    refreshVersion();
-    setInterval(refreshVersion, 10000);
+    showVersions();
 
     {
       const updater = document.querySelector('#updater');
