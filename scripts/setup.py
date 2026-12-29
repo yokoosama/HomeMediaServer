@@ -760,16 +760,13 @@ def configure_jellyfin_enhanced(*, install=True):
             query = urlencode({"repositoryUrl": repository_url, "assemblyGuid": plugin_id})
             request(f"Packages/Installed/Jellyfin%20Enhanced?{query}", method="POST", timeout=90)
 
-            def wait_for_installation():
-                installed = find_plugin()
-                if installed is None:
-                    raise OSError("Jellyfin Enhanced has not finished installing")
-                return installed
-
-            plugin = wait_for(wait_for_installation, plugin_name)
+            # The install API waits for extraction, but /Plugins may only list the new plugin after restart.
+            print("Jellyfin Enhanced: package installed, restarting Jellyfin to load it")
+            return 10
 
         if plugin is None:
-            raise RuntimeError("Jellyfin Enhanced was not found after restart")
+            raise RuntimeError("Jellyfin Enhanced was not found after restart. "
+                               "Check 'docker compose logs --tail 100 jellyfin'.")
         if plugin["Status"] == "Restart" and install:
             return 10
         if plugin["Status"] != "Active":
