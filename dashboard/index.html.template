@@ -87,14 +87,14 @@
       try {
         const response = await fetch('/api/version', { cache: 'no-store' });
         if (!response.ok) throw new Error();
-        const { commit, tag, modified, upstream } = await response.json();
+        const { commit, tag, runtime, modified, upstream } = await response.json();
 
         if (commit) {
           const shortCommit = commit.slice(0, 7);
           current = tag ? tag + ' (' + shortCommit + ')' : shortCommit;
           if (modified) current += ' · есть локальные изменения';
         } else {
-          current = 'установка без Git';
+          current = 'релиз не определён';
         }
 
         if (!/^[\w.-]+\/[\w.-]+$/.test(upstream?.repository)) {
@@ -121,7 +121,15 @@
           throw new Error();
         }
         available = latest.tag_name;
-        if (latest.tag_name === tag) available += ' · актуальная';
+        if (latest.tag_name === tag) {
+          available += ' · актуальная';
+        } else if (runtime) {
+          const extension = runtime.startsWith('win-') ? 'zip' : 'tar.gz';
+          const expected = 'HomeMediaServer-' + latest.tag_name + '-' + runtime + '.' + extension;
+          if (!latest.assets?.some(asset => asset.name === expected && asset.state === 'uploaded')) {
+            available += ' · нет архива для ' + runtime;
+          }
+        }
         versionLabel.title = upstream.repository + ' · GitHub Releases';
       } catch {
         // The dashboard still displays the installed revision if GitHub is unreachable.
@@ -130,6 +138,7 @@
       }
     }
     showVersions();
+    setInterval(showVersions, 300000);
 
     {
       const updater = document.querySelector('#updater');
@@ -140,6 +149,7 @@
       const archives = updater.querySelector('#jellyfin-backup');
       const restoreButton = updater.querySelector('button[value="restore"]');
       let pending = false;
+      let previousUpdateState;
 
       function show(result) {
         status.textContent = result.message;
@@ -165,6 +175,10 @@
             button.hidden = !actions.includes(capability) || (button === restoreButton && !archives.options.length);
           });
           archives.hidden = restoreButton.hidden;
+          if (result.state === 'succeeded' && previousUpdateState && previousUpdateState !== result.state) {
+            showVersions();
+          }
+          previousUpdateState = result.state;
           if (!pending) show(result);
         } catch {
           if (!pending) show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
@@ -197,7 +211,9 @@
             keepPassword = Boolean(archives.options.length);
             show({ message: keepPassword ? 'Выбери ZIP и нажми «Восстановить Jellyfin».' : 'В .jellyfin-backups пока нет резервных копий.' });
           } else {
-            show(await response.json());
+            const result = await response.json();
+            previousUpdateState = result.state;
+            show(result);
           }
         } catch {
           show({ state: 'offline', message: 'Не удалось отправить запрос серверу.' });

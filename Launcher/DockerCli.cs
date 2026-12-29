@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace HomeMediaServer.Launcher;
 
-internal sealed class DockerCli(string root, CancellationToken cancellationToken)
+internal sealed class DockerCli(string root, CancellationToken cancellationToken, bool logOutput = false)
 {
     internal async Task WaitForLinuxEngineAsync(bool unattended)
     {
@@ -64,12 +64,13 @@ internal sealed class DockerCli(string root, CancellationToken cancellationToken
         KeyValuePair<string, string>? environment = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var redirect = capture || logOutput;
         var info = new ProcessStartInfo("docker")
         {
             WorkingDirectory = root,
             UseShellExecute = false,
-            RedirectStandardOutput = capture,
-            RedirectStandardError = capture
+            RedirectStandardOutput = redirect,
+            RedirectStandardError = redirect
         };
         foreach (var arg in args)
         {
@@ -90,8 +91,8 @@ internal sealed class DockerCli(string root, CancellationToken cancellationToken
             throw new InvalidOperationException("Could not start Docker. Make sure the docker command is on PATH.", error);
         }
 
-        var stdout = capture ? process.StandardOutput.ReadToEndAsync() : Task.FromResult("");
-        var stderr = capture ? process.StandardError.ReadToEndAsync() : Task.FromResult("");
+        var stdout = redirect ? process.StandardOutput.ReadToEndAsync() : Task.FromResult("");
+        var stderr = redirect ? process.StandardError.ReadToEndAsync() : Task.FromResult("");
         try
         {
             await process.WaitForExitAsync(cancellationToken);
@@ -106,7 +107,14 @@ internal sealed class DockerCli(string root, CancellationToken cancellationToken
             throw;
         }
 
-        return new DockerResult(process.ExitCode, await stdout, await stderr);
+        var output = await stdout;
+        var errors = await stderr;
+        if (logOutput && !capture)
+        {
+            Console.Write(output);
+            Console.Error.Write(errors);
+        }
+        return new DockerResult(process.ExitCode, output, errors);
     }
 }
 
