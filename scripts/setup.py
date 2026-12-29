@@ -265,12 +265,113 @@ JELLYFIN_USER_FIELDS = {
     "AudioLanguagePreference", "PlayDefaultAudioTrack", "SubtitleLanguagePreference",
     "SubtitleMode", "DisplayCollectionsView", "DisplayMissingEpisodes", "HidePlayedInLatest",
     "RememberAudioSelections", "RememberSubtitleSelections", "EnableNextEpisodeAutoPlay",
+    "CastReceiverId",
 }
-JELLYFIN_DISPLAY_FIELDS = {"ShowBackdrop", "ShowSidebar", "ScrollDirection"}
+JELLYFIN_DISPLAY_FIELDS = {
+    "ShowBackdrop", "ShowSidebar", "ScrollDirection", "ViewType", "SortBy", "IndexBy",
+    "RememberIndexing", "RememberSorting", "SortOrder", "PrimaryImageHeight", "PrimaryImageWidth",
+}
 JELLYFIN_WEB_FIELDS = {
     "tvhome", "dashboardTheme", "skipBackLength", "skipForwardLength",
-    "enableNextVideoInfoOverlay", "useEpisodeImagesInNextUpAndResume",
+    "enableNextVideoInfoOverlay", "enableVideoRemainingTime", "useEpisodeImagesInNextUpAndResume",
 }
+
+
+JELLYFIN_SERVER_FIELDS = {
+    "general": {
+        "ServerName", "UICulture", "PreferredMetadataLanguage", "MetadataCountryCode",
+        "QuickConnectAvailable", "EnableMetrics", "SortReplaceCharacters",
+        "SortRemoveCharacters", "SortRemoveWords", "MinResumePct", "MaxResumePct",
+        "MinResumeDurationSeconds", "MinAudiobookResume", "MaxAudiobookResume",
+        "InactiveSessionThreshold", "LibraryMonitorDelay", "LibraryUpdateDuration",
+        "CacheSize", "ImageSavingConvention", "MetadataOptions", "SaveMetadataHidden",
+        "RemoteClientBitrateLimit", "EnableFolderView", "EnableGroupingMoviesIntoCollections",
+        "EnableGroupingShowsIntoCollections", "DisplaySpecialsWithinSeasons",
+        "EnableExternalContentInSuggestions", "ImageExtractionTimeoutMs",
+        "EnableSlowResponseWarning", "SlowResponseThresholdMs", "ActivityLogRetentionDays",
+        "LibraryScanFanoutConcurrency", "LibraryMetadataRefreshConcurrency",
+        "AllowClientLogUpload", "DummyChapterDuration", "ChapterImageResolution",
+        "ParallelImageEncodingLimit", "TrickplayOptions",
+    },
+    "encoding": {
+        "EncodingThreadCount", "EnableFallbackFont", "EnableAudioVbr", "DownMixAudioBoost",
+        "DownMixStereoAlgorithm", "MaxMuxingQueueSize", "EnableThrottling", "ThrottleDelaySeconds",
+        "EnableSegmentDeletion", "SegmentKeepSeconds", "HardwareAccelerationType",
+        "VaapiDevice", "QsvDevice", "EnableTonemapping", "EnableVppTonemapping",
+        "EnableVideoToolboxTonemapping", "TonemappingAlgorithm", "TonemappingMode",
+        "TonemappingRange", "TonemappingDesat", "TonemappingPeak", "TonemappingParam",
+        "VppTonemappingBrightness", "VppTonemappingContrast", "H264Crf", "H265Crf",
+        "EncoderPreset", "DeinterlaceDoubleRate", "DeinterlaceMethod",
+        "EnableDecodingColorDepth10Hevc", "EnableDecodingColorDepth10Vp9",
+        "EnableDecodingColorDepth10HevcRext", "EnableDecodingColorDepth12HevcRext",
+        "EnableEnhancedNvdecDecoder", "PreferSystemNativeHwDecoder",
+        "EnableIntelLowPowerH264HwEncoder", "EnableIntelLowPowerHevcHwEncoder",
+        "EnableHardwareEncoding", "AllowHevcEncoding", "AllowAv1Encoding",
+        "EnableSubtitleExtraction", "SubtitleExtractionTimeoutMinutes", "HardwareDecodingCodecs",
+        "AllowOnDemandMetadataBasedKeyframeExtractionForExtensions", "HlsAudioSeekStrategy",
+    },
+    "network": {"AutoDiscovery"},
+}
+JELLYFIN_TASK_TRIGGER_FIELDS = {
+    "Type", "TimeOfDayTicks", "IntervalTicks", "DayOfWeek", "MaxRuntimeTicks",
+}
+
+
+def jellyfin_server_route(section):
+    return "System/Configuration" if section == "general" else f"System/Configuration/{section}"
+
+
+def export_jellyfin_server_settings(request):
+    settings = {
+        section: {name: value for name, value in request(jellyfin_server_route(section)).items()
+                  if name in fields}
+        for section, fields in JELLYFIN_SERVER_FIELDS.items()
+    }
+    settings["tasks"] = {
+        task["Key"]: [{name: value for name, value in trigger.items()
+                       if name in JELLYFIN_TASK_TRIGGER_FIELDS} for trigger in task["Triggers"]]
+        for task in request("ScheduledTasks?isHidden=false")
+        if task.get("Key")
+    }
+    return settings
+
+
+def apply_jellyfin_server_settings(request):
+    path = JELLYFIN_CONFIG_DIR / "server.json"
+    if not path.is_file():
+        return
+    desired = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(desired, dict) or desired.keys() - (JELLYFIN_SERVER_FIELDS.keys() | {"tasks"}):
+        raise RuntimeError("config/jellyfin/server.json contains unsupported sections")
+
+    for section, fields in JELLYFIN_SERVER_FIELDS.items():
+        settings = desired.get(section, {})
+        if not isinstance(settings, dict) or settings.keys() - fields:
+            raise RuntimeError(f"config/jellyfin/server.json contains unsupported {section} settings")
+
+    schedules = desired.get("tasks", {})
+    if not isinstance(schedules, dict) or any(
+        not isinstance(triggers, list) or any(
+            not isinstance(trigger, dict) or "Type" not in trigger
+            or trigger.keys() - JELLYFIN_TASK_TRIGGER_FIELDS for trigger in triggers
+        ) for triggers in schedules.values()
+    ):
+        raise RuntimeError("config/jellyfin/server.json contains unsupported scheduled task triggers")
+
+    for section in JELLYFIN_SERVER_FIELDS:
+        settings = desired.get(section)
+        if settings:
+            route = jellyfin_server_route(section)
+            current = request(route)
+            updated = {**current, **settings}
+            if updated != current:
+                request(route, updated)
+
+    if schedules:
+        for task in request("ScheduledTasks?isHidden=false"):
+            triggers = schedules.get(task.get("Key"))
+            if triggers is not None and task["Triggers"] != triggers:
+                request(f"ScheduledTasks/{task['Id']}/Triggers", triggers)
 
 
 def portable_web_preferences(values):
@@ -377,6 +478,7 @@ def jellyfin_session(username, password, *, initialize=False):
 def configure_jellyfin(username, password):
     print("Jellyfin: checking API and libraries")
     with jellyfin_session(username, password, initialize=True) as (request, server_id):
+        apply_jellyfin_server_settings(request)
         names = configure_jellyfin_libraries(request)
         apply_jellyfin_branding(request)
         apply_jellyfin_user_preferences(request)
@@ -459,6 +561,7 @@ def export_jellyfin():
 
         snapshot = {
             "libraries": libraries,
+            "server": export_jellyfin_server_settings(request),
             "branding": {
                 "LoginDisclaimer": branding.get("LoginDisclaimer") or "",
                 "SplashscreenEnabled": branding["SplashscreenEnabled"],

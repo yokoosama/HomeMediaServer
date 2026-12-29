@@ -90,6 +90,8 @@ try {
         [IO.File]::WriteAllText((Join-Path $target 'user.json'), ($preferences + "`n"), $utf8)
         $libraries = $snapshot.libraries | ConvertTo-Json -Depth 20
         [IO.File]::WriteAllText((Join-Path $target 'libraries.json'), ($libraries + "`n"), $utf8)
+        $server = $snapshot.server | ConvertTo-Json -Depth 30
+        [IO.File]::WriteAllText((Join-Path $target 'server.json'), ($server + "`n"), $utf8)
         Write-Host "Exported Jellyfin preferences to $target"
         return
     }
