@@ -7,3 +7,7 @@ __pycache__/
 /media/
 /.media-server-start.lock
 /.media-server-update/
+
+/AppHost/bin/
+/AppHost/obj/
+/aspire-output/

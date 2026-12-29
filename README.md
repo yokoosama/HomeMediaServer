@@ -147,3 +147,18 @@ docker compose logs --tail 100 jellyfin jellyseerr
 2. Проверь, что фильмы, сериалы и аниме лежат под `MEDIA_ROOT`. Если активные торренты хранятся в другом месте, останови их перед переносом данных.
 3. После запуска поменяй у старых фильмов и сериалов корневые папки, если в Radarr или Sonarr остались пути `/downloads/...`. Выбирай новый корень по таблице выше.
 4. Для перенесённых торрентов укажи новое расположение через **Set location** в qBittorrent и выполни перепроверку файлов. Проверь настройки уже существующих клиентов загрузки в Radarr и Sonarr. Старые внешние тома пригодятся для сверки до окончания переноса.
+
+## Сборка Compose из Aspire
+
+Описание стека находится в `AppHost/AppHost.cs`. Для генерации установи SDK .NET 10 и выполни из корня репозитория в PowerShell:
+
+```powershell
+dotnet tool restore
+dotnet aspire publish --output-path ./aspire-output --non-interactive
+Copy-Item ./aspire-output/docker-compose.yaml ./docker-compose.yml
+python tests/check_compose.py ./aspire-output/docker-compose.yaml
+```
+
+Коммить изменения AppHost вместе со сгенерированным `docker-compose.yml`. CI повторяет публикацию, проверяет совпадение файлов и сравнивает модели, которые Docker Compose строит со значениями по умолчанию и с тестовым `.env`. В каждом сценарии проверяются обычный запуск и все профили.
+
+Для установки и обновлений на Windows используется готовый `docker-compose.yml` из корня репозитория. Пользовательский `.env` по-прежнему читается на сервере. SDK .NET и CLI Aspire нужны только при генерации.
