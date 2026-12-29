@@ -7,3 +7,4 @@ __pycache__/
 /media/
 /.media-server-start.lock
 /.media-server-update/
+/.jellyfin-backups/

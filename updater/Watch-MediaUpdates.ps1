@@ -10,6 +10,7 @@ $env:GCM_INTERACTIVE = 'Never'
 
 function Get-DashboardActions {
     'export'
+    'backup'
     if ((Test-Path -LiteralPath (Join-Path $root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
         'update'
     }
@@ -118,10 +119,9 @@ try {
                 $action = 'update'
             }
             $startLock = $null
-            $logName = if ($action -eq 'export') { 'export.log' } else { 'update.log' }
-            $logFile = Join-Path $queue $logName
             try {
                 if ($action -cnotin $actions) { throw 'This dashboard action is unavailable.' }
+                $logFile = Join-Path $queue "$action.log"
                 try {
                     $lockPath = Join-Path $root '.media-server-start.lock'
                     $startLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
@@ -134,6 +134,13 @@ try {
                     Write-UpdateState 'running' 'Сохраняются настройки Jellyfin.'
                     Export-JellyfinSettings
                     $message = 'Настройки Jellyfin сохранены в config/jellyfin.'
+                }
+                elseif ($action -eq 'backup') {
+                    Write-UpdateState 'running' 'Создаётся резервная копия Jellyfin.'
+                    $launcher = Join-Path $root 'Start-MediaServer.ps1'
+                    Invoke-UpdateCommand 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                                                            '-File', $launcher, '-FromUpdater', '-BackupJellyfin')
+                    $message = 'Резервная копия Jellyfin сохранена в .jellyfin-backups.'
                 }
                 else {
                     Write-UpdateState 'running' 'Выполняется git pull и запуск Docker Compose.'

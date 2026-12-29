@@ -1,4 +1,4 @@
-"""Accept one update or Jellyfin export request for the Windows worker."""
+"""Accept one update or Jellyfin maintenance request for the Windows worker."""
 
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -56,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             password = body["password"].encode()
             action = body.get("action", "update")
-            if action not in ("update", "export"):
+            if action not in ("update", "export", "backup"):
                 raise ValueError
         except (ValueError, KeyError, TypeError, AttributeError):
             self.reply(400, {"message": "Не удалось прочитать запрос."})

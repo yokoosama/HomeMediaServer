@@ -1,4 +1,4 @@
-param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater)
+param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater, [switch]$BackupJellyfin)
 
 $ErrorActionPreference = 'Stop'
 $autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
@@ -74,6 +74,31 @@ try {
     }
 
     $envPath = Join-Path $PSScriptRoot '.env'
+    if ($BackupJellyfin) {
+        if (-not (Test-Path -LiteralPath $envPath)) {
+            throw 'Backup requires an existing .env and a running Jellyfin server.'
+        }
+        $target = Join-Path $PSScriptRoot '.jellyfin-backups'
+        [IO.Directory]::CreateDirectory($target) | Out-Null
+        $result = docker compose run --rm --no-deps -T setup python /setup.py backup-jellyfin
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create Jellyfin backup.' }
+        $archive = ($result -join "`n").Trim()
+        if ($archive -cnotmatch '^/config/data/(?:data/)?backups/jellyfin-backup-[0-9]{14}\.zip$') {
+            throw 'Jellyfin returned an unexpected backup archive path.'
+        }
+        $destination = Join-Path $target ([IO.Path]::GetFileName($archive))
+        $temporary = "$destination.$([Guid]::NewGuid().ToString('N')).partial"
+        try {
+            docker compose cp "jellyfin:${archive}" $temporary
+            if ($LASTEXITCODE -ne 0) { throw 'Could not copy Jellyfin backup to the host.' }
+            [IO.File]::Move($temporary, $destination)
+        }
+        finally {
+            [IO.File]::Delete($temporary)
+        }
+        Write-Host "Jellyfin backup saved to $destination"
+        return
+    }
     if ($ExportJellyfin) {
         if (-not (Test-Path -LiteralPath $envPath)) {
             throw 'Export requires an existing .env and a running Jellyfin server.'

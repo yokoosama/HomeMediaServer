@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.cookiejar import CookieJar
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -441,8 +442,8 @@ def jellyfin_session(username, password, *, initialize=False):
                          'DeviceId="media-stack-setup", Version="1.0"'
     }
 
-    def request(route, payload=None, *, method=None):
-        return request_json(f"{base}/{route}", payload, method=method, headers=headers)
+    def request(route, payload=None, *, method=None, timeout=30):
+        return request_json(f"{base}/{route}", payload, method=method, headers=headers, timeout=timeout)
 
     def read_startup_status():
         status = request("System/Info/Public")
@@ -582,6 +583,21 @@ def export_jellyfin():
             },
         }
     print(json.dumps(snapshot, sort_keys=True))
+
+
+def backup_jellyfin():
+    password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
+    if not password:
+        raise RuntimeError("Set JELLYFIN_ADMIN_PASSWORD to the current Jellyfin password before creating a backup")
+
+    with jellyfin_session(os.environ["JELLYFIN_ADMIN_USER"], password) as (request, _):
+        manifest = request("Backup/Create", {
+            "Database": True, "Metadata": False, "Subtitles": False, "Trickplay": False,
+        }, timeout=1800)
+        path = manifest.get("Path", "") if isinstance(manifest, dict) else ""
+        if not isinstance(path, str) or not re.fullmatch(r"/config/data/(?:data/)?backups/jellyfin-backup-[0-9]{14}\.zip", path):
+            raise RuntimeError("Jellyfin returned an unexpected backup archive path")
+        print(path)
 
 
 def quality_profile(arr, variable):
@@ -773,10 +789,12 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["export-jellyfin"]:
             export_jellyfin()
+        elif sys.argv[1:] == ["backup-jellyfin"]:
+            backup_jellyfin()
         elif len(sys.argv) == 1:
             main()
         else:
-            raise RuntimeError("Expected no arguments or export-jellyfin")
+            raise RuntimeError("Expected no arguments, export-jellyfin or backup-jellyfin")
     except HTTPError as error:
         raise SystemExit(f"Setup failed: HTTP {error.code} from {error.url}") from None
     except (RuntimeError, OSError, ValueError, StopIteration) as error:
