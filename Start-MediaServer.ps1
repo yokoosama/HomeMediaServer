@@ -114,7 +114,23 @@ try {
         }
     }
 
-    [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot '.media-server-update/public')) | Out-Null
+    $versionDirectory = Join-Path $PSScriptRoot '.media-server-update/public'
+    [IO.Directory]::CreateDirectory($versionDirectory) | Out-Null
+    $dashboardStamp = Join-Path $PSScriptRoot '.media-server-update/dashboard-files'
+    $dashboardFiles = @(
+        (Join-Path $PSScriptRoot 'dashboard/index.html.template')
+        (Join-Path $PSScriptRoot 'dashboard/default.conf')
+    )
+    $dashboardFingerprint = (Get-FileHash -LiteralPath $dashboardFiles).Hash -join ':'
+    if (-not [IO.File]::Exists($dashboardStamp) -or [IO.File]::ReadAllText($dashboardStamp) -ne $dashboardFingerprint) {
+        $runningDashboard = docker compose ps --status running -q dashboard
+        if ($LASTEXITCODE -ne 0) { throw 'Could not check the dashboard container.' }
+        if ($runningDashboard) {
+            docker compose up -d --force-recreate --no-deps dashboard
+            if ($LASTEXITCODE -ne 0) { throw 'Could not refresh the dashboard.' }
+        }
+    }
+
     $coreServices = @($config.services.PSObject.Properties.Name | Where-Object { $_ -notin @('jellyseerr', 'byparr', 'setup') })
     docker compose up -d --wait --wait-timeout 180 @coreServices
     if ($LASTEXITCODE -ne 0) {
@@ -122,6 +138,8 @@ try {
         docker compose ps --all
         throw "Docker Compose exited with code $composeExitCode. See the Docker error and service statuses above."
     }
+
+    [IO.File]::WriteAllText($dashboardStamp, $dashboardFingerprint, $utf8)
 
     if (-not $FromUpdater -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.git')) -and
         (Get-Command git -ErrorAction SilentlyContinue)) {

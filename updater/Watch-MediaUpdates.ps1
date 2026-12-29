@@ -62,8 +62,8 @@ function Deploy-MediaUpdate {
                                                 '-File', $launcher, '-Unattended', '-FromUpdater')
         $deployedFile = Join-Path $queue 'deployed-revision'
         if (-not [IO.File]::Exists($deployedFile) -or [IO.File]::ReadAllText($deployedFile) -ne $revision) {
-            # Refresh bind-mounted files even after a pull whose previous deployment failed.
-            Invoke-UpdateCommand 'docker' @('compose', 'up', '-d', '--no-deps', '--force-recreate', 'dashboard', 'updater')
+            # The launcher refreshes the dashboard. Reload the bind-mounted update API as well.
+            Invoke-UpdateCommand 'docker' @('compose', 'up', '-d', '--no-deps', '--force-recreate', 'updater')
             [IO.File]::WriteAllText($deployedFile, $revision, $utf8)
         }
         & (Join-Path $root 'scripts/Write-DeployedVersion.ps1')
