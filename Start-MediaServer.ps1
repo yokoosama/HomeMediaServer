@@ -82,6 +82,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not export Jellyfin preferences.' }
         $snapshot = ($snapshotJson -join "`n") | ConvertFrom-Json
         $target = Join-Path $PSScriptRoot 'config/jellyfin'
+        [IO.Directory]::CreateDirectory($target) | Out-Null
         $branding = $snapshot.branding | ConvertTo-Json -Depth 10
         $preferences = $snapshot.user | ConvertTo-Json -Depth 10
         [IO.File]::WriteAllText((Join-Path $target 'branding.json'), ($branding + "`n"), $utf8)
@@ -141,8 +142,7 @@ try {
 
     [IO.File]::WriteAllText($dashboardStamp, $dashboardFingerprint, $utf8)
 
-    if (-not $FromUpdater -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.git')) -and
-        (Get-Command git -ErrorAction SilentlyContinue)) {
+    if (-not $FromUpdater) {
         $queue = Join-Path $PSScriptRoot '.media-server-update'
         [IO.Directory]::CreateDirectory($queue) | Out-Null
         $updateConfig = docker compose --profile updater config --format json | ConvertFrom-Json

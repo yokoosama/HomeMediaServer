@@ -40,7 +40,8 @@
     <section id="updater" hidden>
       <form aria-label="Обновление медиасервера">
         <input type="password" aria-label="Пароль обновления" placeholder="Пароль обновления" required>
-        <button type="submit">Обновить сервер</button>
+        <button type="submit" value="update">Обновить сервер</button>
+        <button type="submit" value="export" hidden>Экспортировать настройки Jellyfin</button>
       </form>
       <output aria-live="polite"></output>
     </section>
@@ -99,13 +100,16 @@
       const updater = document.querySelector('#updater');
       const form = updater.querySelector('form');
       const password = updater.querySelector('input');
-      const button = updater.querySelector('button');
+      const buttons = updater.querySelectorAll('button[type="submit"]');
+      const exportButton = updater.querySelector('button[value="export"]');
+      const updateButton = updater.querySelector('button[value="update"]');
       const status = updater.querySelector('output');
       let pending = false;
 
       function show(result) {
         status.textContent = result.message;
-        button.disabled = ['queued', 'running', 'offline'].includes(result.state);
+        const busy = ['queued', 'running', 'offline'].includes(result.state);
+        buttons.forEach(button => { button.disabled = busy; });
       }
 
       async function refresh() {
@@ -119,6 +123,8 @@
           if (!response.ok) throw new Error();
           const result = await response.json();
           updater.hidden = false;
+          exportButton.hidden = !result.actions?.includes('export');
+          updateButton.hidden = !(result.actions ?? ['update']).includes('update');
           if (!pending) show(result);
         } catch {
           if (!pending) show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
@@ -127,13 +133,15 @@
 
       form.addEventListener('submit', async event => {
         event.preventDefault();
+        const action = event.submitter?.value === 'export' ? 'export' : 'update';
+        if (action === 'export' && !confirm('Сохранить текущие настройки Jellyfin в config/jellyfin вместо предыдущего экспорта?')) return;
         pending = true;
-        button.disabled = true;
+        buttons.forEach(button => { button.disabled = true; });
         try {
           const response = await fetch('/api/update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password: password.value })
+            body: JSON.stringify({ password: password.value, action })
           });
           if (response.status === 429) {
             show({ message: 'Слишком много попыток. Подожди немного и повтори вход.' });
@@ -141,7 +149,7 @@
             show(await response.json());
           }
         } catch {
-          show({ state: 'offline', message: 'Не удалось отправить запрос на обновление.' });
+          show({ state: 'offline', message: 'Не удалось отправить запрос серверу.' });
         } finally {
           password.value = '';
           pending = false;

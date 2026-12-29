@@ -8,10 +8,18 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $env:GIT_TERMINAL_PROMPT = '0'
 $env:GCM_INTERACTIVE = 'Never'
 
+function Get-DashboardActions {
+    'export'
+    if ((Test-Path -LiteralPath (Join-Path $root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        'update'
+    }
+}
+
 function Write-UpdateState($state, $message) {
     $payload = @{
         state = $state
         message = $message
+        actions = $actions
         heartbeat = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     } | ConvertTo-Json -Compress
     $temporary = "$readyFile.tmp"
@@ -29,7 +37,7 @@ function Invoke-UpdateCommand($program, $arguments) {
     try {
         $ErrorActionPreference = 'Continue'
         & $program @arguments 2>&1 | Out-File -LiteralPath $logFile -Encoding utf8 -Append
-        if ($LASTEXITCODE -ne 0) { throw "$program exited with code $LASTEXITCODE. See .media-server-update/update.log." }
+        if ($LASTEXITCODE -ne 0) { throw "$program exited with code $LASTEXITCODE. See the latest log in .media-server-update." }
     }
     finally {
         $ErrorActionPreference = $previous
@@ -37,41 +45,33 @@ function Invoke-UpdateCommand($program, $arguments) {
 }
 
 function Deploy-MediaUpdate {
-    $startLock = $null
-    try {
-        $lockPath = Join-Path $root '.media-server-start.lock'
-        try {
-            $startLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
-        }
-        catch [IO.IOException] {
-            throw 'The launcher is already busy. Try again after startup finishes.'
-        }
+    $changes = git status --porcelain
+    if ($LASTEXITCODE -ne 0) { throw 'Git could not read this working tree.' }
+    if ($changes) { throw 'Working tree has local changes. Commit them before updating.' }
 
-        $changes = git status --porcelain
-        if ($LASTEXITCODE -ne 0) { throw 'Git could not read this working tree.' }
-        if ($changes) { throw 'Working tree has local changes. Commit them before updating.' }
+    Invoke-UpdateCommand 'git' @('pull', '--ff-only')
+    $revision = git rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Git could not read the updated revision.' }
+    Invoke-UpdateCommand 'docker' @('compose', '--profile', 'setup', 'config', '-q')
 
-        Invoke-UpdateCommand 'git' @('pull', '--ff-only')
-        $revision = git rev-parse HEAD
-        if ($LASTEXITCODE -ne 0) { throw 'Git could not read the updated revision.' }
-        Invoke-UpdateCommand 'docker' @('compose', '--profile', 'setup', 'config', '-q')
-
-        # Use the newly pulled launcher while retaining the host startup lock.
-        $launcher = Join-Path $root 'Start-MediaServer.ps1'
-        Invoke-UpdateCommand 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                                                '-File', $launcher, '-Unattended', '-FromUpdater')
-        $deployedFile = Join-Path $queue 'deployed-revision'
-        if (-not [IO.File]::Exists($deployedFile) -or [IO.File]::ReadAllText($deployedFile) -ne $revision) {
-            # The launcher refreshes the dashboard. Reload the bind-mounted update API as well.
-            Invoke-UpdateCommand 'docker' @('compose', 'up', '-d', '--no-deps', '--force-recreate', 'updater')
-            [IO.File]::WriteAllText($deployedFile, $revision, $utf8)
-        }
-        & (Join-Path $root 'scripts/Write-DeployedVersion.ps1')
-        return $revision.Substring(0, 7)
+    # Use the newly pulled launcher while retaining the host startup lock.
+    $launcher = Join-Path $root 'Start-MediaServer.ps1'
+    Invoke-UpdateCommand 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                                            '-File', $launcher, '-Unattended', '-FromUpdater')
+    $deployedFile = Join-Path $queue 'deployed-revision'
+    if (-not [IO.File]::Exists($deployedFile) -or [IO.File]::ReadAllText($deployedFile) -ne $revision) {
+        # The launcher refreshes the dashboard. Reload the bind-mounted update API as well.
+        Invoke-UpdateCommand 'docker' @('compose', 'up', '-d', '--no-deps', '--force-recreate', 'updater')
+        [IO.File]::WriteAllText($deployedFile, $revision, $utf8)
     }
-    finally {
-        if ($null -ne $startLock) { $startLock.Dispose() }
-    }
+    & (Join-Path $root 'scripts/Write-DeployedVersion.ps1')
+    return $revision.Substring(0, 7)
+}
+
+function Export-JellyfinSettings {
+    $launcher = Join-Path $root 'Start-MediaServer.ps1'
+    Invoke-UpdateCommand 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                                            '-File', $launcher, '-FromUpdater', '-ExportJellyfin')
 }
 
 Push-Location $root
@@ -87,9 +87,10 @@ try {
     }
 
     # The previous worker can deploy this change before reloading its own script.
+    $actions = @(Get-DashboardActions)
     $versionPath = Join-Path $queue 'public/version.json'
     $deployedFile = Join-Path $queue 'deployed-revision'
-    if (-not [IO.File]::Exists($versionPath) -and [IO.File]::Exists($deployedFile)) {
+    if ('update' -in $actions -and -not [IO.File]::Exists($versionPath) -and [IO.File]::Exists($deployedFile)) {
         $current = git rev-parse HEAD
         if ($LASTEXITCODE -eq 0 -and $current -eq [IO.File]::ReadAllText($deployedFile)) {
             & (Join-Path $root 'scripts/Write-DeployedVersion.ps1')
@@ -97,27 +98,56 @@ try {
     }
 
     $state = 'idle'
-    $message = 'Готов к обновлению.'
+    $message = 'Готов к работе.'
     if ([IO.File]::Exists($requestFile)) {
         $state = 'failed'
-        $message = 'Предыдущий запрос был прерван. Можно повторить обновление.'
+        $message = 'Предыдущий запрос был прерван. Можно повторить.'
         [IO.File]::Delete($requestFile)
     }
     while ([IO.File]::GetLastWriteTimeUtc($PSCommandPath) -eq $watcherVersion) {
+        $actions = @(Get-DashboardActions)
         Write-UpdateState $state $message
         if ([IO.File]::Exists($requestFile)) {
-            Write-UpdateState 'running' 'Выполняется git pull и запуск Docker Compose.'
-            [IO.File]::WriteAllText($logFile, "Update started at $([DateTimeOffset]::Now)`n", $utf8)
+            $action = [IO.File]::ReadAllText($requestFile).Trim()
+            if (-not $action) {
+                # The previous API used an empty file for updates.
+                if (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($requestFile)).TotalSeconds -lt 3) {
+                    Start-Sleep -Seconds 1
+                    continue
+                }
+                $action = 'update'
+            }
+            $startLock = $null
+            $logName = if ($action -eq 'export') { 'export.log' } else { 'update.log' }
+            $logFile = Join-Path $queue $logName
             try {
-                $revision = Deploy-MediaUpdate
+                if ($action -cnotin $actions) { throw 'This dashboard action is unavailable.' }
+                try {
+                    $lockPath = Join-Path $root '.media-server-start.lock'
+                    $startLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+                }
+                catch [IO.IOException] {
+                    throw 'The launcher is already busy. Try again after startup finishes.'
+                }
+                [IO.File]::WriteAllText($logFile, "Started at $([DateTimeOffset]::Now)`n", $utf8)
+                if ($action -eq 'export') {
+                    Write-UpdateState 'running' 'Сохраняются настройки Jellyfin.'
+                    Export-JellyfinSettings
+                    $message = 'Настройки Jellyfin сохранены в config/jellyfin.'
+                }
+                else {
+                    Write-UpdateState 'running' 'Выполняется git pull и запуск Docker Compose.'
+                    $revision = Deploy-MediaUpdate
+                    $message = "Медиасервер применил коммит $revision."
+                }
                 $state = 'succeeded'
-                $message = "Медиасервер применил коммит $revision."
             }
             catch {
                 $state = 'failed'
                 $message = $_.Exception.Message
             }
             finally {
+                if ($null -ne $startLock) { $startLock.Dispose() }
                 [IO.File]::Delete($requestFile)
                 Write-UpdateState $state $message
             }

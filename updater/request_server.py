@@ -1,4 +1,4 @@
-"""Accept a single fixed update request for the local Windows worker."""
+"""Accept one update or Jellyfin export request for the Windows worker."""
 
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,7 +23,7 @@ def update_status():
     if REQUEST.exists():
         if status["state"] == "running":
             return status
-        return {"state": "queued", "message": "Запрос передан скрипту Windows."}
+        return {**status, "state": "queued", "message": "Запрос передан скрипту Windows."}
     if time.time() - status["heartbeat"] > 25:
         return {"state": "offline", "message": "Скрипт обновления Windows недоступен. Запусти Start-MediaServer.cmd."}
     return status
@@ -55,8 +55,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             body = json.loads(self.rfile.read(length))
             password = body["password"].encode()
+            action = body.get("action", "update")
+            if action not in ("update", "export"):
+                raise ValueError
         except (ValueError, KeyError, TypeError, AttributeError):
-            self.reply(400, {"message": "Введи пароль обновления."})
+            self.reply(400, {"message": "Не удалось прочитать запрос."})
             return
         if not PASSWORD or not hmac.compare_digest(PASSWORD, password):
             self.reply(403, {"message": "Неверный пароль обновления."})
@@ -66,13 +69,16 @@ class Handler(BaseHTTPRequestHandler):
         if status["state"] == "offline":
             self.reply(503, status)
             return
-        try:
-            with REQUEST.open("xb"):
-                pass
-        except FileExistsError:
-            self.reply(409, {"state": "running", "message": "Обновление уже выполняется."})
+        if action not in status.get("actions", ["update"]):
+            self.reply(503, {"message": "Эта операция недоступна на сервере."})
             return
-        self.reply(202, {"state": "queued", "message": "Обновление запрошено."})
+        try:
+            with REQUEST.open("xb") as request:
+                request.write(action.encode("ascii"))
+        except FileExistsError:
+            self.reply(409, {"state": "running", "message": "На сервере уже выполняется задача."})
+            return
+        self.reply(202, {"state": "queued", "message": "Запрос передан скрипту Windows."})
 
 
 if __name__ == "__main__":
