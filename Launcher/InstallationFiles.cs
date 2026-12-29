@@ -32,6 +32,17 @@ internal static partial class InstallationFiles
         Console.WriteLine($"Created .env with generated passwords. Media folder: {media}");
     }
 
+    internal static async Task CreateUpdaterPasswordAsync(string root)
+    {
+        var path = Path.Combine(root, ".env");
+        var content = await File.ReadAllTextAsync(path);
+        var line = "UPDATER_PASSWORD=" + Password();
+        var updated = UpdaterPasswordLine().IsMatch(content)
+            ? UpdaterPasswordLine().Replace(content, line)
+            : content.TrimEnd() + "\n\n" + line + "\n";
+        await WriteAsync(path, updated, privateFile: true);
+    }
+
     internal static async Task WriteVersionAsync(string root)
     {
         var packagePath = Path.Combine(root, "release-version.json");
@@ -42,6 +53,7 @@ internal static partial class InstallationFiles
         {
             commit = package?["commit"]?.GetValue<string>(),
             tag = package?["tag"]?.GetValue<string>(),
+            runtime = File.Exists(Path.Combine(root, ReleaseClient.ExecutableName)) ? ReleaseClient.RuntimeId() : null,
             modified = false,
             upstream = new { repository = package?["repository"]?.GetValue<string>() ?? "yokoosama/HomeMediaServer" }
         };
@@ -78,6 +90,9 @@ internal static partial class InstallationFiles
 
     [GeneratedRegex(@"(?m)^\s*(?:export[ \t]+)?JELLYFIN_BIND_IP[ \t]*=")]
     private static partial Regex JellyfinBindLine();
+
+    [GeneratedRegex(@"(?m)^[ \t]*(?:export[ \t]+)?UPDATER_PASSWORD[ \t]*=[^\r\n]*")]
+    private static partial Regex UpdaterPasswordLine();
 
     [DllImport("libc", EntryPoint = "getuid")]
     private static extern uint GetUserId();

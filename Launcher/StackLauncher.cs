@@ -9,9 +9,19 @@ namespace HomeMediaServer.Launcher;
 
 internal sealed partial class StackLauncher(string root, DockerCli docker)
 {
-    internal async Task StartAsync()
+    internal async Task StartAsync(bool activateRelease = false)
     {
-        await InstallationFiles.CreateEnvAsync(root);
+        if (activateRelease)
+        {
+            if (!File.Exists(Path.Combine(root, ".env")))
+            {
+                throw new InvalidOperationException("The existing .env is required to activate a release.");
+            }
+        }
+        else
+        {
+            await InstallationFiles.CreateEnvAsync(root);
+        }
         var config = await docker.ConfigAsync();
         var services = config["services"]!.AsObject();
         var mediaRoot = services["radarr"]!["volumes"]!.AsArray()
@@ -38,7 +48,8 @@ internal sealed partial class StackLauncher(string root, DockerCli docker)
 
         var core = services.Where(service => service.Key != "jellyseerr" && service.Value?["profiles"] is null)
             .Select(service => service.Key).ToArray();
-        var started = await docker.ComposeAsync(["up", "-d", "--wait", "--wait-timeout", "180", .. core]);
+        string[] pull = activateRelease ? ["--pull", "always"] : [];
+        var started = await docker.ComposeAsync(["up", "-d", "--wait", "--wait-timeout", "180", .. pull, .. core]);
         if (started.ExitCode != 0)
         {
             await docker.ComposeAsync("ps", "--all");
@@ -46,26 +57,29 @@ internal sealed partial class StackLauncher(string root, DockerCli docker)
         }
 
         await InstallationFiles.WriteAsync(stampPath, fingerprint);
-        await StartOptionalAsync("jellyseerr");
-        await StartOptionalAsync("byparr");
+        await StartOptionalAsync("jellyseerr", pull);
+        await StartOptionalAsync("byparr", pull);
 
         var setup = (await docker.ConfigAsync("setup"))["services"]!["setup"]!["environment"]!.AsObject();
-        await ConfigureIntegrationsAsync(setup);
+        await ConfigureIntegrationsAsync(setup, pull);
         var lan = FindLanAddress();
-        config = await PublishOnLanAsync(config, lan, setup);
-        await InstallationFiles.WriteVersionAsync(root);
+        if (!activateRelease)
+        {
+            config = await PublishOnLanAsync(config, lan, setup);
+            await InstallationFiles.WriteVersionAsync(root);
+        }
         await ShowAddressesAsync(config, lan, Value(setup, "JELLYFIN_ADMIN_USER"));
     }
 
-    private async Task StartOptionalAsync(string service)
+    private async Task StartOptionalAsync(string service, string[] pull)
     {
-        if ((await docker.ComposeAsync("up", "-d", "--no-deps", service)).ExitCode != 0)
+        if ((await docker.ComposeAsync(["up", "-d", "--no-deps", .. pull, service])).ExitCode != 0)
         {
             Console.Error.WriteLine($"Warning: {service} did not start. The core media services are still running.");
         }
     }
 
-    private async Task ConfigureIntegrationsAsync(JsonObject setup)
+    private async Task ConfigureIntegrationsAsync(JsonObject setup, string[] pull)
     {
         string[] passwordKeys =
         [
@@ -91,7 +105,7 @@ internal sealed partial class StackLauncher(string root, DockerCli docker)
             }
         }
 
-        var result = await docker.RunAsync(["compose", "run", "--rm", "--no-deps", "-T", "setup"],
+        var result = await docker.RunAsync(["compose", "run", "--rm", "--no-deps", "-T", .. pull, "setup"],
             environment: overridePassword);
         if (result.ExitCode != 0)
         {

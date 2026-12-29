@@ -57,16 +57,21 @@ jobs:
           for runtime in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
             binary="$RUNNER_TEMP/launchers/launcher-$runtime/home-media-server"
             if [[ "$runtime" == win-* ]]; then
+              binary+=".exe"
               archive="$RUNNER_TEMP/HomeMediaServer-$VERSION-$runtime.zip"
-              install -m 755 "$binary.exe" "$package/home-media-server.exe"
-              (cd "$package" && zip -q -r "$archive" .)
-              rm "$package/home-media-server.exe"
             else
               archive="$RUNNER_TEMP/HomeMediaServer-$VERSION-$runtime.tar.gz"
-              install -m 755 "$binary" "$package/home-media-server"
-              tar -czf "$archive" -C "$package" .
-              rm "$package/home-media-server"
             fi
+            target="$package/${binary##*/}"
+            install -m 755 "$binary" "$target"
+            (cd "$package" && find . -type f ! -name release-files.json | LC_ALL=C sort |
+              jq -R -s 'split("\n") | map(select(length > 0) | ltrimstr("./"))' > release-files.json)
+            if [[ "$runtime" == win-* ]]; then
+              (cd "$package" && zip -q -r "$archive" .)
+            else
+              tar -czf "$archive" -C "$package" .
+            fi
+            rm "$target"
             archives+=("$archive")
           done
           gh release create "$VERSION" "${archives[@]}" --target "$GITHUB_SHA" --latest --generate-notes

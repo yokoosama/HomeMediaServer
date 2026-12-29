@@ -7,6 +7,7 @@ __pycache__/
 /media/
 /.media-server-start.lock
 /.media-server-update/
+/.media-server-release/
 /.jellyfin-backups/
 
 /AppHost/bin/
@@ -17,3 +18,5 @@ __pycache__/
 
 /Launcher/bin/
 /Launcher/obj/
+/Launcher.Tests/bin/
+/Launcher.Tests/obj/

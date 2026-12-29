@@ -1,4 +1,4 @@
-"""Accept one update or Jellyfin maintenance request for the Windows worker."""
+"""Accept one update or Jellyfin maintenance request for the host worker."""
 
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,15 +20,15 @@ def update_status(*, include_backups=False):
     try:
         status = json.loads(STATE.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return {"state": "offline", "message": "Скрипт обновления Windows ещё не запущен."}
+        return {"state": "offline", "message": "Обновлятор сервера ещё не запущен."}
     if not include_backups:
         status.pop("backups", None)
     if REQUEST.exists():
         if status["state"] == "running":
             return status
-        return {**status, "state": "queued", "message": "Запрос передан скрипту Windows."}
+        return {**status, "state": "queued", "message": "Запрос передан обновлятору."}
     if time.time() - status["heartbeat"] > 25:
-        return {"state": "offline", "message": "Скрипт обновления Windows недоступен. Запусти Start-MediaServer.cmd."}
+        return {"state": "offline", "message": "Обновлятор недоступен. Запусти лаунчер медиасервера."}
     return status
 
 
@@ -97,7 +97,7 @@ class Handler(BaseHTTPRequestHandler):
         except FileExistsError:
             self.reply(409, {"state": "running", "message": "На сервере уже выполняется задача."})
             return
-        self.reply(202, {"state": "queued", "message": "Запрос передан скрипту Windows."})
+        self.reply(202, {"state": "queued", "message": "Запрос передан обновлятору."})
 
 
 if __name__ == "__main__":
