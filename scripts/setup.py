@@ -125,20 +125,31 @@ def configure_rutracker(prowlarr, username, password):
 
 def configure_qbittorrent(user, password, initial_password):
     base = "http://qbittorrent:5080"
-    opener = build_opener(HTTPCookieProcessor(CookieJar()))
+    cookies = CookieJar()
+    opener = build_opener(HTTPCookieProcessor(cookies))
 
-    def request(route, form=None):
+    def open_request(route, form=None):
         data = urlencode(form).encode() if form is not None else None
         req = Request(f"{base}/api/v2/{route}", data, {"Referer": base + "/"})
-        with opener.open(req, timeout=15) as response:
+        return opener.open(req, timeout=15)
+
+    def request(route, form=None):
+        with open_request(route, form) as response:
             return response.read()
 
     def login(value):
+        # qBittorrent accepts a valid session without checking the submitted password.
+        cookies.clear()
         try:
-            return request("auth/login", {"username": user, "password": value}).strip() == b"Ok."
+            with open_request("auth/login", {"username": user, "password": value}) as response:
+                return response.status == 204 or response.read().strip() == b"Ok."
         except HTTPError as error:
-            if error.code in (401, 403):
+            if error.code == 401:
                 return False
+            if error.code == 403:
+                raise RuntimeError(
+                    "qBittorrent blocked the login request (HTTP 403). Check its logs for an IP ban or WebUI host restriction."
+                ) from None
             raise
 
     authorized = wait_for(lambda: login(password), "qBittorrent")
