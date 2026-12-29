@@ -26,7 +26,7 @@ services:
     volumes:
       - ./dashboard/index.html.template:/etc/nginx/templates/index.html.template:ro
     ports:
-      - "${LAN_BIND_IP:-127.0.0.1}:${DASHBOARD_PORT:-8080}:80"
+      - "${JELLYFIN_BIND_IP:-${LAN_BIND_IP:-127.0.0.1}}:${DASHBOARD_PORT:-8080}:80"
     restart: unless-stopped
 
   flaresolverr:

@@ -1,9 +1,11 @@
 """Configure the media services through the services' HTTP APIs."""
 
+from contextlib import contextmanager
 from http.cookiejar import CookieJar
 import json
 import os
 from pathlib import Path
+import sys
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -234,10 +236,56 @@ def request_json(url, payload=None, *, method=None, headers=None, timeout=30):
     return json.loads(body) if body else None
 
 
+JELLYFIN_CONFIG_DIR = Path("/desired/jellyfin")
+JELLYFIN_BRANDING_ROUTE = "System/Configuration/Branding"
+JELLYFIN_DISPLAY_ROUTE = "DisplayPreferences/usersettings?client=emby"
+JELLYFIN_USER_FIELDS = {
+    "AudioLanguagePreference", "PlayDefaultAudioTrack", "SubtitleLanguagePreference",
+    "SubtitleMode", "DisplayCollectionsView", "DisplayMissingEpisodes", "HidePlayedInLatest",
+    "RememberAudioSelections", "RememberSubtitleSelections", "EnableNextEpisodeAutoPlay",
+}
+JELLYFIN_DISPLAY_FIELDS = {"ShowBackdrop", "ShowSidebar", "ScrollDirection"}
+JELLYFIN_WEB_FIELDS = {
+    "tvhome", "dashboardTheme", "skipBackLength", "skipForwardLength",
+    "enableNextVideoInfoOverlay", "useEpisodeImagesInNextUpAndResume",
+}
+
+
+def portable_web_preferences(values):
+    return {
+        name: value for name, value in values.items()
+        if name in JELLYFIN_WEB_FIELDS
+        or (name.startswith("homesection") and name.removeprefix("homesection").isdigit())
+    }
+
+
+def apply_jellyfin_user_preferences(request):
+    path = JELLYFIN_CONFIG_DIR / "user.json"
+    if not path.is_file():
+        return
+    desired = json.loads(path.read_text(encoding="utf-8-sig"))
+    user = desired.get("configuration", {})
+    display = desired.get("display", {})
+    web = desired.get("web", {})
+    if user.keys() - JELLYFIN_USER_FIELDS or display.keys() - JELLYFIN_DISPLAY_FIELDS or web != portable_web_preferences(web):
+        raise RuntimeError("config/jellyfin/user.json includes unsupported preferences; export a new copy")
+
+    if user:
+        current = request("Users/Me")["Configuration"]
+        if any(current.get(name) != value for name, value in user.items()):
+            request("Users/Configuration", {**current, **user})
+    if display or web:
+        current = request(JELLYFIN_DISPLAY_ROUTE)
+        current_web = current.get("CustomPrefs") or {}
+        updated = {**current, **display, "CustomPrefs": {**current_web, **web}}
+        if updated != current:
+            request(JELLYFIN_DISPLAY_ROUTE, updated)
+    print("Jellyfin: user and web display preferences checked")
+
+
 def apply_jellyfin_branding(request):
-    folder = Path("/desired/jellyfin")
-    branding_file = folder / "branding.json"
-    css_file = folder / "custom.css"
+    branding_file = JELLYFIN_CONFIG_DIR / "branding.json"
+    css_file = JELLYFIN_CONFIG_DIR / "custom.css"
     desired = json.loads(branding_file.read_text(encoding="utf-8-sig")) if branding_file.is_file() else {}
     field_types = {"LoginDisclaimer": str, "SplashscreenEnabled": bool}
     if not isinstance(desired, dict) or any(
@@ -250,8 +298,7 @@ def apply_jellyfin_branding(request):
     if not desired:
         return
 
-    route = "System/Configuration/Branding"
-    current = request(route)
+    current = request(JELLYFIN_BRANDING_ROUTE)
     if any(current.get(name) != value for name, value in desired.items()):
         updated = {
             "LoginDisclaimer": current.get("LoginDisclaimer"),
@@ -259,11 +306,12 @@ def apply_jellyfin_branding(request):
             "SplashscreenEnabled": current["SplashscreenEnabled"],
         }
         updated.update(desired)
-        request(route, updated)
+        request(JELLYFIN_BRANDING_ROUTE, updated)
         print("Jellyfin: branding applied")
 
 
-def configure_jellyfin(username, password):
+@contextmanager
+def jellyfin_session(username, password, *, initialize=False):
     base = "http://jellyfin:8096"
     headers = {
         "Authorization": 'MediaBrowser Client="Media Setup", Device="Docker", '
@@ -273,9 +321,10 @@ def configure_jellyfin(username, password):
     def request(route, payload=None, *, method=None):
         return request_json(f"{base}/{route}", payload, method=method, headers=headers)
 
-    print("Jellyfin: checking API and libraries")
     status = wait_for(lambda: request("System/Info/Public"), "Jellyfin")
     fresh = status["StartupWizardCompleted"] is False
+    if fresh and not initialize:
+        raise RuntimeError("Complete Jellyfin setup before exporting preferences")
     if fresh:
         # Jellyfin 12.4 creates the first user when this endpoint is read.
         request("Startup/User")
@@ -291,10 +340,29 @@ def configure_jellyfin(username, password):
         raise RuntimeError("JELLYFIN_ADMIN_USER must be a Jellyfin administrator")
     headers["Authorization"] += f', Token="{login["AccessToken"]}"'
 
-    if fresh:
-        request("Startup/RemoteAccess", {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False})
-        request("Startup/Complete", method="POST")
+    try:
+        if fresh:
+            request("Startup/RemoteAccess", {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False})
+            request("Startup/Complete", method="POST")
+        yield request, status["Id"]
+    finally:
+        try:
+            request("Sessions/Logout", method="POST")
+        except OSError:
+            print("Jellyfin: could not close the setup session", file=sys.stderr)
 
+
+def configure_jellyfin(username, password):
+    print("Jellyfin: checking API and libraries")
+    with jellyfin_session(username, password, initialize=True) as (request, server_id):
+        names = configure_jellyfin_libraries(request)
+        apply_jellyfin_branding(request)
+        apply_jellyfin_user_preferences(request)
+    print("Jellyfin: libraries configured")
+    return server_id, names
+
+
+def configure_jellyfin_libraries(request):
     libraries = (
         (os.environ["JELLYFIN_MOVIES_NAME"], "movies", "/library/movies"),
         (os.environ["JELLYFIN_TVSHOWS_NAME"], "tvshows", "/library/tvshows"),
@@ -317,10 +385,31 @@ def configure_jellyfin(username, password):
         request(f"Library/VirtualFolders?{query}", {}, method="POST")
         selected_names.add(name)
 
-    apply_jellyfin_branding(request)
-    request("Sessions/Logout", method="POST")
-    print("Jellyfin: libraries configured")
-    return status["Id"], selected_names
+    return selected_names
+
+
+def export_jellyfin():
+    password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
+    if not password:
+        raise RuntimeError("Set JELLYFIN_ADMIN_PASSWORD to the current Jellyfin password before exporting")
+
+    with jellyfin_session(os.environ["JELLYFIN_ADMIN_USER"], password) as (request, _):
+        branding = request(JELLYFIN_BRANDING_ROUTE)
+        user = request("Users/Me")["Configuration"]
+        display = request(JELLYFIN_DISPLAY_ROUTE)
+        snapshot = {
+            "branding": {
+                "LoginDisclaimer": branding.get("LoginDisclaimer") or "",
+                "SplashscreenEnabled": branding["SplashscreenEnabled"],
+            },
+            "css": branding.get("CustomCss") or "",
+            "user": {
+                "configuration": {name: value for name, value in user.items() if name in JELLYFIN_USER_FIELDS},
+                "display": {name: value for name, value in display.items() if name in JELLYFIN_DISPLAY_FIELDS},
+                "web": portable_web_preferences(display.get("CustomPrefs") or {}),
+            },
+        }
+    print(json.dumps(snapshot, sort_keys=True))
 
 
 def quality_profile(arr, variable):
@@ -500,7 +589,12 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] == ["export-jellyfin"]:
+            export_jellyfin()
+        elif len(sys.argv) == 1:
+            main()
+        else:
+            raise RuntimeError("Expected no arguments or export-jellyfin")
     except HTTPError as error:
         raise SystemExit(f"Setup failed: HTTP {error.code} from {error.url}") from None
     except (RuntimeError, OSError, ValueError, StopIteration) as error:

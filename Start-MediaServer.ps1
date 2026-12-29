@@ -1,4 +1,4 @@
-param([switch]$Unattended)
+param([switch]$Unattended, [switch]$ExportJellyfin)
 
 $ErrorActionPreference = 'Stop'
 $autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
@@ -72,6 +72,22 @@ try {
     }
 
     $envPath = Join-Path $PSScriptRoot '.env'
+    if ($ExportJellyfin) {
+        if (-not (Test-Path -LiteralPath $envPath)) {
+            throw 'Export requires an existing .env and a running Jellyfin server.'
+        }
+        $snapshotJson = docker compose run --rm --no-deps -T setup python /setup.py export-jellyfin
+        if ($LASTEXITCODE -ne 0) { throw 'Could not export Jellyfin preferences.' }
+        $snapshot = ($snapshotJson -join "`n") | ConvertFrom-Json
+        $target = Join-Path $PSScriptRoot 'config/jellyfin'
+        $branding = $snapshot.branding | ConvertTo-Json -Depth 10
+        $preferences = $snapshot.user | ConvertTo-Json -Depth 10
+        [IO.File]::WriteAllText((Join-Path $target 'branding.json'), ($branding + "`n"), $utf8)
+        [IO.File]::WriteAllText((Join-Path $target 'custom.css'), [string]$snapshot.css, $utf8)
+        [IO.File]::WriteAllText((Join-Path $target 'user.json'), ($preferences + "`n"), $utf8)
+        Write-Host "Exported Jellyfin preferences to $target"
+        return
+    }
     if (-not (Test-Path -LiteralPath $envPath)) {
         $mediaRoot = 'D:/dem0n/media'
         if (-not (Test-Path -LiteralPath 'D:/' -PathType Container)) {
@@ -147,8 +163,8 @@ try {
         $previousBindIp = $env:JELLYFIN_BIND_IP
         try {
             $env:JELLYFIN_BIND_IP = '0.0.0.0'
-            docker compose up -d --no-deps jellyfin
-            if ($LASTEXITCODE -ne 0) { throw 'Could not publish Jellyfin on the local network.' }
+            docker compose up -d --no-deps jellyfin dashboard
+            if ($LASTEXITCODE -ne 0) { throw 'Could not publish Jellyfin and the dashboard on the local network.' }
         }
         finally {
             $env:JELLYFIN_BIND_IP = $previousBindIp
@@ -164,6 +180,7 @@ try {
     Write-Host "Dashboard: http://localhost:$dashboardPort"
     if ($lanAddress -and $jellyfinPort.host_ip -in @('0.0.0.0', $lanAddress)) {
         Write-Host ('Jellyfin on TV: http://{0}:{1}' -f $lanAddress, $jellyfinPort.published)
+        Write-Host ('Dashboard on LAN: http://{0}:{1}' -f $lanAddress, $dashboardPort)
         Write-Host ("Jellyfin username: {0}. Password: JELLYFIN_ADMIN_PASSWORD in .env" -f $setupEnv.JELLYFIN_ADMIN_USER)
     }
     elseif (-not $lanAddress) {
