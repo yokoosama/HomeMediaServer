@@ -1,4 +1,4 @@
-param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater, [switch]$BackupJellyfin)
+param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater, [switch]$BackupJellyfin, [string]$RestoreJellyfin)
 
 $ErrorActionPreference = 'Stop'
 $autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
@@ -74,6 +74,49 @@ try {
     }
 
     $envPath = Join-Path $PSScriptRoot '.env'
+    if ($RestoreJellyfin) {
+        if (-not (Test-Path -LiteralPath $envPath)) {
+            throw 'Restore requires an existing .env and a running Jellyfin server.'
+        }
+        if ($RestoreJellyfin -cnotmatch '^jellyfin-backup-[0-9]{14}\.zip$') {
+            throw 'Invalid Jellyfin backup archive name.'
+        }
+        $backupPath = Join-Path $PSScriptRoot '.jellyfin-backups'
+        $source = Get-Item -LiteralPath (Join-Path $backupPath $RestoreJellyfin)
+        if ($source.PSIsContainer -or ($source.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'Select a local Jellyfin backup ZIP.'
+        }
+        $container = docker compose ps -q jellyfin
+        if ($LASTEXITCODE -ne 0 -or -not $container) { throw 'Jellyfin is not running.' }
+
+        $backupDir = '/config/data/data/backups'
+        $temporary = "$backupDir/$RestoreJellyfin.$([Guid]::NewGuid().ToString('N')).partial"
+        docker compose exec -T jellyfin mkdir -p $backupDir
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the backup directory in Jellyfin.' }
+        try {
+            docker compose cp $source.FullName "jellyfin:${temporary}"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not copy the archive to Jellyfin.' }
+            docker compose exec -T jellyfin mv -f $temporary "$backupDir/$RestoreJellyfin"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not place the archive in the Jellyfin backup directory.' }
+        }
+        finally {
+            docker compose exec -T jellyfin rm -f $temporary
+        }
+        $requestedAt = [DateTimeOffset]::UtcNow.ToString('o')
+        docker compose run --rm --no-deps -T setup python /setup.py restore-jellyfin $RestoreJellyfin
+        if ($LASTEXITCODE -ne 0) { throw 'Jellyfin did not accept the restore request.' }
+
+        $deadline = (Get-Date).AddMinutes(15)
+        do {
+            $restoreLog = docker logs --since $requestedAt $container
+            if ($LASTEXITCODE -eq 0 -and ($restoreLog -join "`n") -match
+                '(?s)Restored Jellyfin system from .*?Main: Startup complete') {
+                return
+            }
+            Start-Sleep -Seconds 3
+        } while ((Get-Date) -lt $deadline)
+        throw 'Jellyfin accepted the archive but did not confirm a successful restore and startup. Check the Jellyfin container logs.'
+    }
     if ($BackupJellyfin) {
         if (-not (Test-Path -LiteralPath $envPath)) {
             throw 'Backup requires an existing .env and a running Jellyfin server.'

@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import re
 import time
 
 QUEUE = Path("/queue")
@@ -13,13 +14,15 @@ STATE = QUEUE / "status.json"
 PASSWORD = os.environ.get("UPDATER_PASSWORD", "").encode()
 
 
-def update_status():
+def update_status(*, include_backups=False):
     if not PASSWORD:
         return {"state": "offline", "message": "Обновление выключено."}
     try:
         status = json.loads(STATE.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {"state": "offline", "message": "Скрипт обновления Windows ещё не запущен."}
+    if not include_backups:
+        status.pop("backups", None)
     if REQUEST.exists():
         if status["state"] == "running":
             return status
@@ -56,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             password = body["password"].encode()
             action = body.get("action", "update")
-            if action not in ("update", "export", "backup"):
+            if action not in ("update", "export", "backup", "list-backups", "restore"):
                 raise ValueError
         except (ValueError, KeyError, TypeError, AttributeError):
             self.reply(400, {"message": "Не удалось прочитать запрос."})
@@ -65,16 +68,32 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(403, {"message": "Неверный пароль обновления."})
             return
 
-        status = update_status()
+        status = update_status(include_backups=True)
+        backups = status.pop("backups", [])
         if status["state"] == "offline":
             self.reply(503, status)
             return
-        if action not in status.get("actions", ["update"]):
+        capability = "restore" if action == "list-backups" else action
+        if capability not in status.get("actions", ["update"]):
             self.reply(503, {"message": "Эта операция недоступна на сервере."})
             return
+        if action == "list-backups":
+            self.reply(200, {"backups": backups})
+            return
+
+        queued_request = action
+        if action == "restore":
+            archive = body.get("archive")
+            if not isinstance(archive, str) or not re.fullmatch(r"jellyfin-backup-[0-9]{14}\.zip", archive):
+                self.reply(400, {"message": "Выбери ZIP из списка резервных копий."})
+                return
+            if archive not in backups:
+                self.reply(404, {"message": "Архив не найден. Обнови список резервных копий."})
+                return
+            queued_request = json.dumps({"action": action, "archive": archive}) + "\n"
         try:
             with REQUEST.open("xb") as request:
-                request.write(action.encode("ascii"))
+                request.write(queued_request.encode("ascii"))
         except FileExistsError:
             self.reply(409, {"state": "running", "message": "На сервере уже выполняется задача."})
             return

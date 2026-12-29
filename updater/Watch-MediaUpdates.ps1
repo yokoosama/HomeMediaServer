@@ -11,16 +11,22 @@ $env:GCM_INTERACTIVE = 'Never'
 function Get-DashboardActions {
     'export'
     'backup'
+    'restore'
     if ((Test-Path -LiteralPath (Join-Path $root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
         'update'
     }
 }
 
 function Write-UpdateState($state, $message) {
+    $backupPath = Join-Path $root '.jellyfin-backups'
+    $backups = @(Get-ChildItem -LiteralPath $backupPath -File -Filter 'jellyfin-backup-*.zip' -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -cmatch '^jellyfin-backup-[0-9]{14}\.zip$' -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } |
+        Sort-Object Name -Descending | Select-Object -ExpandProperty Name)
     $payload = @{
         state = $state
         message = $message
         actions = $actions
+        backups = $backups
         heartbeat = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     } | ConvertTo-Json -Compress
     $temporary = "$readyFile.tmp"
@@ -109,7 +115,9 @@ try {
         $actions = @(Get-DashboardActions)
         Write-UpdateState $state $message
         if ([IO.File]::Exists($requestFile)) {
-            $action = [IO.File]::ReadAllText($requestFile).Trim()
+            $queuedRequest = [IO.File]::ReadAllText($requestFile)
+            $action = $queuedRequest.Trim()
+            $archive = $null
             if (-not $action) {
                 # The previous API used an empty file for updates.
                 if (([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($requestFile)).TotalSeconds -lt 3) {
@@ -118,8 +126,22 @@ try {
                 }
                 $action = 'update'
             }
+            if ($action.StartsWith('{') -and -not $queuedRequest.EndsWith("`n") -and
+                ([DateTime]::UtcNow - [IO.File]::GetLastWriteTimeUtc($requestFile)).TotalSeconds -lt 3) {
+                Start-Sleep -Seconds 1
+                continue
+            }
             $startLock = $null
             try {
+                if ($action.StartsWith('{')) {
+                    if (-not $queuedRequest.EndsWith("`n")) { throw 'Incomplete restore request.' }
+                    $restore = ConvertFrom-Json -InputObject $queuedRequest
+                    if ($restore.action -cne 'restore' -or $restore.archive -cnotmatch '^jellyfin-backup-[0-9]{14}\.zip$') {
+                        throw 'Invalid Jellyfin restore request.'
+                    }
+                    $action = 'restore'
+                    $archive = $restore.archive
+                }
                 if ($action -cnotin $actions) { throw 'This dashboard action is unavailable.' }
                 $logFile = Join-Path $queue "$action.log"
                 try {
@@ -141,6 +163,13 @@ try {
                     Invoke-UpdateCommand 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                                                             '-File', $launcher, '-FromUpdater', '-BackupJellyfin')
                     $message = 'Резервная копия Jellyfin сохранена в .jellyfin-backups.'
+                }
+                elseif ($action -eq 'restore') {
+                    Write-UpdateState 'running' 'Jellyfin восстанавливается из архива.'
+                    $launcher = Join-Path $root 'Start-MediaServer.ps1'
+                    Invoke-UpdateCommand 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                                                            '-File', $launcher, '-FromUpdater', '-RestoreJellyfin', $archive)
+                    $message = 'Jellyfin восстановлен и перезапущен. Войди с учётной записью из архива.'
                 }
                 else {
                     Write-UpdateState 'running' 'Выполняется git pull и запуск Docker Compose.'

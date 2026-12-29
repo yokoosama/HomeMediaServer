@@ -585,6 +585,21 @@ def export_jellyfin():
     print(json.dumps(snapshot, sort_keys=True))
 
 
+def restore_jellyfin(archive):
+    if not re.fullmatch(r"jellyfin-backup-[0-9]{14}\.zip", archive):
+        raise RuntimeError("Invalid Jellyfin backup archive name")
+
+    password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
+    if not password:
+        raise RuntimeError("Set JELLYFIN_ADMIN_PASSWORD to the current Jellyfin password before restoring")
+
+    with jellyfin_session(os.environ["JELLYFIN_ADMIN_USER"], password) as (request, _):
+        query = urlencode({"path": archive})
+        if not request(f"Backup/Manifest?{query}"):
+            raise RuntimeError("Jellyfin could not read the backup manifest")
+        request("Backup/Restore", {"ArchiveFileName": archive})
+
+
 def backup_jellyfin():
     password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
     if not password:
@@ -791,10 +806,12 @@ if __name__ == "__main__":
             export_jellyfin()
         elif sys.argv[1:] == ["backup-jellyfin"]:
             backup_jellyfin()
+        elif len(sys.argv) == 3 and sys.argv[1] == "restore-jellyfin":
+            restore_jellyfin(sys.argv[2])
         elif len(sys.argv) == 1:
             main()
         else:
-            raise RuntimeError("Expected no arguments, export-jellyfin or backup-jellyfin")
+            raise RuntimeError("Expected no arguments, export-jellyfin, backup-jellyfin or restore-jellyfin ARCHIVE")
     except HTTPError as error:
         raise SystemExit(f"Setup failed: HTTP {error.code} from {error.url}") from None
     except (RuntimeError, OSError, ValueError, StopIteration) as error:
