@@ -384,27 +384,57 @@ def configure_jellyfin(username, password):
     return server_id, names
 
 
-def configure_jellyfin_libraries(request):
-    libraries = (
+def jellyfin_libraries():
+    return (
         (os.environ["JELLYFIN_MOVIES_NAME"], "movies", "/library/movies"),
         (os.environ["JELLYFIN_TVSHOWS_NAME"], "tvshows", "/library/tvshows"),
         (os.environ["JELLYFIN_ANIME_NAME"], "tvshows", "/library/anime"),
     )
+
+
+def jellyfin_library_matches(folders, path):
+    return [folder for folder in folders
+            if any(location.rstrip("/") == path for location in folder.get("Locations", []))]
+
+
+def portable_library_options(options):
+    return {key: value for key, value in options.items() if key != "PathInfos"}
+
+
+def configure_jellyfin_libraries(request):
+    libraries = jellyfin_libraries()
+    settings_path = JELLYFIN_CONFIG_DIR / "libraries.json"
+    desired = json.loads(settings_path.read_text(encoding="utf-8-sig")) if settings_path.is_file() else {}
+    if not isinstance(desired, dict) or set(desired) - {path for _, _, path in libraries} or any(
+        not isinstance(options, dict) or "PathInfos" in options for options in desired.values()
+    ):
+        raise RuntimeError("config/jellyfin/libraries.json must contain library options keyed by Compose media path")
     names = [name.casefold() for name, _, _ in libraries]
     if len(set(names)) != len(names):
         raise RuntimeError("Jellyfin library names in .env must be distinct")
     existing = request("Library/VirtualFolders")
     selected_names = set()
     for name, kind, path in libraries:
-        matches = [folder["Name"] for folder in existing
-                   if any(location.rstrip("/") == path for location in folder.get("Locations", []))]
+        options = desired.get(path, {})
+        matches = jellyfin_library_matches(existing, path)
         if matches:
-            selected_names.update(matches)
+            if options:
+                if len(matches) != 1:
+                    raise RuntimeError(f"Multiple Jellyfin libraries use {path}; cannot apply library options")
+                folder = matches[0]
+                current = folder["LibraryOptions"]
+                updated = {**current, **options}
+                if updated != current:
+                    request("Library/VirtualFolders/LibraryOptions", {
+                        "Id": folder["ItemId"], "LibraryOptions": updated,
+                    }, method="POST")
+            selected_names.update(folder["Name"] for folder in matches)
             continue
         if any(folder["Name"].casefold() == name.casefold() for folder in existing):
             raise RuntimeError(f"Jellyfin library {name!r} already exists with another path")
         query = urlencode({"name": name, "collectionType": kind, "paths": path, "refreshLibrary": "true"})
-        request(f"Library/VirtualFolders?{query}", {}, method="POST")
+        payload = {"LibraryOptions": options} if options else {}
+        request(f"Library/VirtualFolders?{query}", payload, method="POST")
         selected_names.add(name)
 
     return selected_names
@@ -419,7 +449,16 @@ def export_jellyfin():
         branding = request(JELLYFIN_BRANDING_ROUTE)
         user = request("Users/Me")["Configuration"]
         display = request(JELLYFIN_DISPLAY_ROUTE)
+        folders = request("Library/VirtualFolders")
+        libraries = {}
+        for _, _, path in jellyfin_libraries():
+            matches = jellyfin_library_matches(folders, path)
+            if len(matches) != 1:
+                raise RuntimeError(f"Expected exactly one Jellyfin library using {path}; found {len(matches)}")
+            libraries[path] = portable_library_options(matches[0]["LibraryOptions"])
+
         snapshot = {
+            "libraries": libraries,
             "branding": {
                 "LoginDisclaimer": branding.get("LoginDisclaimer") or "",
                 "SplashscreenEnabled": branding["SplashscreenEnabled"],
