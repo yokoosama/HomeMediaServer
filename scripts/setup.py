@@ -1,0 +1,386 @@
+"""Configure the media services through the services' HTTP APIs."""
+
+from http.cookiejar import CookieJar
+import json
+import os
+from pathlib import Path
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import HTTPCookieProcessor, Request, build_opener, urlopen
+from xml.etree import ElementTree
+
+
+def wait_for(check, service):
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        try:
+            return check()
+        except (OSError, ElementTree.ParseError):
+            time.sleep(2)
+    raise RuntimeError(f"{service} did not become ready within 120 seconds")
+
+
+class Arr:
+    def __init__(self, service, port, api_version):
+        config = ElementTree.parse(Path("/configs") / service / "config.xml")
+        self.key = config.findtext("ApiKey")
+        self.base_path = (config.findtext("UrlBase") or "").rstrip("/")
+        self.url = f"http://{service}:{port}{self.base_path}"
+        self.api = f"{self.url}/api/{api_version}"
+        self.request("system/status")
+
+    def request(self, route, payload=None, *, method=None, timeout=30):
+        return request_json(
+            f"{self.api}/{route}", payload, method=method, timeout=timeout,
+            headers={"X-Api-Key": self.key}
+        )
+
+    def add_root(self, path):
+        if not any(root["path"].rstrip("/") == path for root in self.request("rootfolder")):
+            self.request("rootfolder", {"path": path})
+
+    def add_integration(self, route, contract, name, fields, **options):
+        for existing in self.request(route):
+            if existing["implementation"].lower() == contract.lower():
+                print(f"{route}: keeping existing {existing['name']}")
+                return
+
+        schemas = self.request(f"{route}/schema")
+        schema = next(item for item in schemas if item["implementation"].lower() == contract.lower())
+        payload = schema
+        payload.update(name=name, **options)
+        set_provider_fields(payload, fields)
+        self.request(route, payload)
+
+
+def set_provider_fields(provider, values):
+    fields = {field["name"].lower(): field for field in provider["fields"]}
+    if missing := values.keys() - fields.keys():
+        raise RuntimeError(f"{provider['implementation']} schema is missing fields: {', '.join(sorted(missing))}")
+    changed = False
+    for name, value in values.items():
+        field = fields[name]
+        if field.get("value") != value:
+            field["value"] = value
+            changed = True
+    return changed
+
+
+def configure_rutracker(prowlarr, username, password):
+    indexers = prowlarr.request("indexer")
+    matches = [item for item in indexers if item["implementation"].lower() == "rutracker"]
+    if len(matches) > 1:
+        raise RuntimeError("Multiple RuTracker indexers exist; select the Byparr tag in Prowlarr.")
+    existing = matches[0] if matches else None
+
+    proxies = prowlarr.request("indexerProxy")
+    proxy_name = "Byparr (RuTracker)"
+    proxy = next((item for item in proxies if item["name"].casefold() == proxy_name.casefold()), None)
+    if proxy and proxy["implementation"].lower() != "flaresolverr":
+        raise RuntimeError("The name Byparr (RuTracker) is already used by another proxy type.")
+    indexer_tags = set(existing.get("tags") or []) if existing else set()
+    if any(item is not proxy and indexer_tags.intersection(item.get("tags") or []) for item in proxies):
+        raise RuntimeError("RuTracker already has another proxy tag. Remove that tag in Prowlarr and rerun setup.")
+
+    label = "rutracker-byparr"
+    tags = prowlarr.request("tag")
+    tag = next((item for item in tags if item["label"] == label), None)
+    if tag is None:
+        tag = prowlarr.request("tag", {"label": label})
+    tag_id = tag["id"]
+    if any(item is not proxy and tag_id in (item.get("tags") or []) for item in proxies):
+        raise RuntimeError("The rutracker-byparr tag is already assigned to another proxy.")
+
+    if proxy is None:
+        options = prowlarr.request("indexerProxy/schema")
+        proxy = next(item for item in options if item["implementation"].lower() == "flaresolverr")
+        proxy.update(name=proxy_name, tags=[tag_id])
+        set_provider_fields(proxy, {"host": "http://byparr:8191"})
+        prowlarr.request("indexerProxy", proxy, timeout=90)
+    else:
+        proxy_tags = set(proxy.get("tags") or [])
+        changed = set_provider_fields(proxy, {"host": "http://byparr:8191"})
+        if changed or tag_id not in proxy_tags:
+            proxy["tags"] = sorted(proxy_tags | {tag_id})
+            prowlarr.request(f"indexerProxy/{proxy['id']}", proxy, method="PUT", timeout=90)
+
+    if existing is None:
+        options = prowlarr.request("indexer/schema")
+        indexer = next(item for item in options if item["implementation"].lower() == "rutracker")
+        profiles = prowlarr.request("appProfile")
+        if not profiles:
+            raise RuntimeError("Create an application sync profile in Prowlarr.")
+        indexer.update(name="RuTracker.org", enable=True, tags=[tag_id], priority=25,
+                       appProfileId=min(profile["id"] for profile in profiles))
+        set_provider_fields(indexer, {"username": username, "password": password})
+        prowlarr.request("indexer", indexer, timeout=120)
+    else:
+        changed = set_provider_fields(existing, {"username": username, "password": password})
+        if changed or tag_id not in indexer_tags or not existing["enable"]:
+            existing.update(enable=True, tags=sorted(indexer_tags | {tag_id}))
+            prowlarr.request(f"indexer/{existing['id']}", existing, method="PUT", timeout=120)
+    print("RuTracker: configured in Prowlarr with Byparr.")
+
+
+def configure_qbittorrent(user, password, initial_password):
+    base = "http://qbittorrent:5080"
+    opener = build_opener(HTTPCookieProcessor(CookieJar()))
+
+    def request(route, form=None):
+        data = urlencode(form).encode() if form is not None else None
+        req = Request(f"{base}/api/v2/{route}", data, {"Referer": base + "/"})
+        with opener.open(req, timeout=15) as response:
+            return response.read()
+
+    def login(value):
+        try:
+            return request("auth/login", {"username": user, "password": value}).strip() == b"Ok."
+        except HTTPError as error:
+            if error.code in (401, 403):
+                return False
+            raise
+
+    authorized = wait_for(lambda: login(password), "qBittorrent")
+    if not authorized and not (initial_password and login(initial_password)):
+        raise RuntimeError("qBittorrent login failed. Check QBITTORRENT_PASSWORD and the temporary password.")
+
+    preferences = json.loads(request("app/preferences"))
+    if preferences["save_path"].rstrip("/") != "/data/torrents":
+        if preferences.get("save_path_changed_tmm_enabled") and json.loads(request("torrents/info")):
+            raise RuntimeError("Changing the qBittorrent save path would relocate existing jobs. Migrate them first.")
+        changes = {"save_path": "/data/torrents"}
+    else:
+        changes = {}
+
+    if preferences.get("temp_path_enabled") and preferences["temp_path"].rstrip("/") != "/data/torrents":
+        changes["temp_path"] = "/data/torrents"
+    if not authorized:
+        changes["web_ui_password"] = password
+    if changes:
+        request("app/setPreferences", {"json": json.dumps(changes)})
+        if not login(password):
+            raise RuntimeError("qBittorrent did not accept the permanent password")
+    print("qBittorrent: configured")
+
+
+def request_json(url, payload=None, *, method=None, headers=None, timeout=30):
+    headers = dict(headers or {})
+    data = None
+    if payload is not None:
+        data = json.dumps(payload).encode()
+        headers["Content-Type"] = "application/json"
+    with urlopen(Request(url, data, headers, method=method), timeout=timeout) as response:
+        body = response.read()
+        return json.loads(body) if body else None
+
+
+def configure_jellyfin(username, password):
+    base = "http://jellyfin:8096"
+    headers = {
+        "Authorization": 'MediaBrowser Client="Media Setup", Device="Docker", '
+                         'DeviceId="media-stack-setup", Version="1.0"'
+    }
+
+    def request(route, payload=None, *, method=None):
+        return request_json(f"{base}/{route}", payload, method=method, headers=headers)
+
+    status = wait_for(lambda: request("System/Info/Public"), "Jellyfin")
+    fresh = status["StartupWizardCompleted"] is False
+    if fresh:
+        # Jellyfin 12.4 creates the first user when this endpoint is read.
+        request("Startup/User")
+        try:
+            request("Startup/User", {"Name": username, "Password": password})
+        except HTTPError as error:
+            if error.code != 403:
+                raise
+            # A previous invocation may have set the password before completing setup.
+
+    login = request("Users/AuthenticateByName", {"Username": username, "Pw": password})
+    if not login["User"]["Policy"]["IsAdministrator"]:
+        raise RuntimeError("JELLYFIN_ADMIN_USER must be a Jellyfin administrator")
+    headers["Authorization"] += f', Token="{login["AccessToken"]}"'
+
+    if fresh:
+        request("Startup/RemoteAccess", {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False})
+        request("Startup/Complete", method="POST")
+
+    libraries = (
+        (os.environ["JELLYFIN_MOVIES_NAME"], "movies", "/library/movies"),
+        (os.environ["JELLYFIN_TVSHOWS_NAME"], "tvshows", "/library/tvshows"),
+        (os.environ["JELLYFIN_ANIME_NAME"], "tvshows", "/library/anime"),
+    )
+    names = [name.casefold() for name, _, _ in libraries]
+    if len(set(names)) != len(names):
+        raise RuntimeError("Jellyfin library names in .env must be distinct")
+    existing = request("Library/VirtualFolders")
+    selected_names = set()
+    for name, kind, path in libraries:
+        matches = [folder["Name"] for folder in existing
+                   if any(location.rstrip("/") == path for location in folder.get("Locations", []))]
+        if matches:
+            selected_names.update(matches)
+            continue
+        if any(folder["Name"].casefold() == name.casefold() for folder in existing):
+            raise RuntimeError(f"Jellyfin library {name!r} already exists with another path")
+        query = urlencode({"name": name, "collectionType": kind, "paths": path, "refreshLibrary": "true"})
+        request(f"Library/VirtualFolders?{query}", {}, method="POST")
+        selected_names.add(name)
+
+    request("Sessions/Logout", method="POST")
+    print("Jellyfin: libraries configured")
+    return status["Id"], selected_names
+
+
+def quality_profile(arr, variable):
+    profiles = arr.request("qualityprofile")
+    name = os.environ[variable]
+    available = [profile for profile in profiles if not name or profile["name"] == name]
+    if not available:
+        raise RuntimeError(f"No quality profile matches {variable}={name!r}; available: "
+                           + ", ".join(profile["name"] for profile in profiles))
+    return min(available, key=lambda profile: profile["id"])
+
+
+def configure_seerr(apps, jellyfin=None, username=None, password=None):
+    settings_file = Path("/configs/seerr/settings.json")
+    base = "http://jellyseerr:5055/api/v1"
+
+    def request(route, payload=None, *, method=None, key=None):
+        headers = {"X-Api-Key": key} if key else {}
+        return request_json(f"{base}/{route}", payload, method=method, headers=headers)
+
+    public = wait_for(lambda: request("settings/public"), "Seerr")
+    fresh = not public["initialized"]
+    if fresh and jellyfin is None:
+        print("Seerr: set JELLYFIN_ADMIN_PASSWORD to run automatic setup.")
+        return
+
+    settings = json.loads(settings_file.read_text())
+    if fresh and not settings["jellyfin"]["ip"]:
+        login = {"hostname": "jellyfin", "port": 8096, "useSsl": False,
+                 "username": username, "password": password, "serverType": 2}
+        if os.environ["SEERR_ADMIN_EMAIL"]:
+            login["email"] = os.environ["SEERR_ADMIN_EMAIL"]
+        request("auth/jellyfin", login)
+        settings = json.loads(settings_file.read_text())
+
+    key = settings["main"]["apiKey"]
+    host = os.environ["PUBLIC_HOST"]
+    if jellyfin is not None:
+        server_id, names = jellyfin
+        linked = request("settings/jellyfin", key=key)
+        if linked.get("serverId") == server_id:
+            external_url = f"http://{host}:{os.environ['JELLYFIN_PORT']}"
+            if linked.get("externalHostname") != external_url:
+                request("settings/jellyfin", {"externalHostname": external_url}, key=key)
+            libraries = request("settings/jellyfin/library", key=key)
+            if names.difference(library["name"] for library in libraries):
+                libraries = request("settings/jellyfin/library/sync", method="POST", key=key)
+            for library in libraries:
+                if library["name"] in names and not library["enabled"]:
+                    request(f"settings/jellyfin/library/{library['id']}",
+                            {"enabled": True}, method="PUT", key=key)
+            missing = names - {library["name"] for library in libraries}
+            if missing:
+                raise RuntimeError("Seerr could not find Jellyfin libraries: " + ", ".join(sorted(missing)))
+        elif fresh:
+            raise RuntimeError("Seerr is linked to a different media server; finish its setup in the browser.")
+
+    for service, arr in apps.items():
+        port = os.environ[f"{service.upper()}_PORT"]
+        external_url = f"http://{host}:{port}{arr.base_path}"
+        route = f"settings/{service}"
+        instances = request(route, key=key)
+        for instance in instances:
+            if instance["hostname"] == service and instance.get("externalUrl") != external_url:
+                instance["externalUrl"] = external_url
+                request(f"{route}/{instance['id']}", instance, method="PUT", key=key)
+        if jellyfin is None or instances:
+            continue
+
+        is_radarr = service == "radarr"
+        profile = quality_profile(arr, f"SEERR_{service.upper()}_PROFILE")
+        payload = {
+            "name": service.capitalize(), "hostname": service, "port": 7878 if is_radarr else 8989,
+            "apiKey": arr.key, "useSsl": False, "baseUrl": arr.base_path, "externalUrl": external_url,
+            "activeProfileId": profile["id"], "activeProfileName": profile["name"],
+            "activeDirectory": "/data/movies" if is_radarr else "/data/tvshows",
+            "is4k": False, "isDefault": True, "syncEnabled": True, "preventSearch": False,
+            "tags": [], "tagRequests": False, "overrideRule": [],
+        }
+        if is_radarr:
+            payload["minimumAvailability"] = "released"
+        else:
+            anime_profile = (quality_profile(arr, "SEERR_SONARR_ANIME_PROFILE")
+                             if os.environ["SEERR_SONARR_ANIME_PROFILE"] else profile)
+            payload.update(enableSeasonFolders=True, seriesType="standard", animeSeriesType="anime",
+                           monitorNewItems="all", animeTags=[], activeAnimeDirectory="/data/anime",
+                           activeAnimeProfileId=anime_profile["id"], activeAnimeProfileName=anime_profile["name"])
+        request(route, payload, key=key)
+
+    if fresh:
+        request("settings/initialize", method="POST", key=key)
+    print("Seerr: service connections configured")
+
+
+def main():
+    qbit_password = os.environ["QBITTORRENT_PASSWORD"]
+    jellyfin_password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
+    jellyfin_user = os.environ["JELLYFIN_ADMIN_USER"]
+    tracker_user = os.environ["RUTRACKER_USERNAME"].strip()
+    tracker_password = os.environ["RUTRACKER_PASSWORD"]
+    prowlarr = None
+    if qbit_password:
+        if len(qbit_password) < 6:
+            raise RuntimeError("Set QBITTORRENT_PASSWORD to a strong password of at least 6 characters")
+        configure_qbittorrent(os.environ["QBITTORRENT_USER"], qbit_password,
+                              os.environ["QBITTORRENT_INITIAL_PASSWORD"])
+        prowlarr = wait_for(lambda: Arr("prowlarr", 9696, "v1"), "Prowlarr")
+
+    apps = (
+        ("radarr", 7878, ("movies",), "moviecategory"),
+        ("sonarr", 8989, ("tvshows", "anime"), "tvcategory"),
+    )
+    configured_apps = {}
+    for name, port, folders, category_field in apps:
+        arr = wait_for(lambda: Arr(name, port, "v3"), name)
+        for folder in folders:
+            arr.add_root(f"/data/{folder}")
+        if qbit_password:
+            arr.add_integration(
+                "downloadclient", "QBittorrent", "qBittorrent",
+                {"host": "qbittorrent", "port": 5080, "username": os.environ["QBITTORRENT_USER"],
+                 "password": qbit_password, category_field: name},
+                enable=True,
+            )
+            prowlarr.add_integration(
+                "applications", name, name.capitalize(),
+                {"prowlarrurl": prowlarr.url, "baseurl": arr.url, "apikey": arr.key},
+                syncLevel="fullSync",
+            )
+        configured_apps[name] = arr
+    jellyfin = configure_jellyfin(jellyfin_user, jellyfin_password) if jellyfin_password else None
+    configure_seerr(configured_apps, jellyfin, jellyfin_user, jellyfin_password)
+
+    if tracker_user and tracker_password:
+        try:
+            if prowlarr is None:
+                prowlarr = wait_for(lambda: Arr("prowlarr", 9696, "v1"), "Prowlarr")
+            configure_rutracker(prowlarr, tracker_user, tracker_password)
+        except RuntimeError as error:
+            print(f"RuTracker setup skipped: {error}")
+        except (OSError, ValueError, StopIteration):
+            print("RuTracker setup failed. Check Prowlarr System > Logs and the Byparr container.")
+    elif tracker_user or tracker_password:
+        print("RuTracker setup skipped: set both RUTRACKER_USERNAME and RUTRACKER_PASSWORD in .env.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except HTTPError as error:
+        raise SystemExit(f"Setup failed: HTTP {error.code} from {error.url}") from None
+    except (RuntimeError, OSError, ValueError, StopIteration) as error:
+        raise SystemExit(f"Setup failed: {error}") from None
