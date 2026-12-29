@@ -1,5 +1,6 @@
 ﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $root 'scripts/MediaRelease.ps1')
 $queue = Join-Path $root '.media-server-update'
 $readyFile = Join-Path $queue 'status.json'
 $requestFile = Join-Path $queue 'request'
@@ -12,7 +13,8 @@ function Get-DashboardActions {
     'export'
     'backup'
     'restore'
-    if ((Test-Path -LiteralPath (Join-Path $root '.git')) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+    if ((Test-Path -LiteralPath (Join-Path $root '.git')) -and
+        (Get-Command git -ErrorAction SilentlyContinue)) {
         'update'
     }
 }
@@ -61,27 +63,32 @@ function Invoke-UpdateCommand($stage, $program, $arguments) {
 }
 
 function Deploy-MediaUpdate {
-    $changes = git status --porcelain
-    if ($LASTEXITCODE -ne 0) { throw 'Git could not read this working tree.' }
-    if ($changes) { throw 'Working tree has local changes. Commit them before updating.' }
+    $source = Get-MediaReleaseSource $root
+    if (-not $source) { throw 'GitHub release repository is not configured.' }
+    $tag = Get-LatestMediaReleaseTag $source.repository
+    if (-not $tag) { return 'Опубликованных стабильных релизов пока нет.' }
 
-    Invoke-UpdateCommand 'Получение ветки из Git' 'git' @('pull', '--ff-only')
-    $revision = git rev-parse HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Git could not read the updated revision.' }
+    $revision = Sync-MediaRelease $root $source.remote $tag
+    if (-not $revision) { return "Текущая установка уже содержит релиз $tag." }
+    $versionPath = Join-Path $queue 'public/version.json'
+    if (Test-Path -LiteralPath $versionPath -PathType Leaf) {
+        $installed = Get-Content -LiteralPath $versionPath -Raw | ConvertFrom-Json
+        if ($installed.commit -eq $revision -and $installed.tag -eq $tag) {
+            return "Релиз $tag уже установлен."
+        }
+    }
+
     Invoke-UpdateCommand 'Проверка конфигурации Compose' 'docker' @('compose', '--profile', 'setup', 'config', '-q')
 
-    # Use the newly pulled launcher while retaining the host startup lock.
+    # Retain the host startup lock while launching the selected release.
     $launcher = Join-Path $root 'Start-MediaServer.ps1'
     Invoke-UpdateCommand 'Запуск и настройка контейнеров' 'powershell.exe' @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                                             '-File', $launcher, '-Unattended', '-FromUpdater')
-    $deployedFile = Join-Path $queue 'deployed-revision'
-    if (-not [IO.File]::Exists($deployedFile) -or [IO.File]::ReadAllText($deployedFile) -ne $revision) {
-        # The launcher refreshes the dashboard. Reload the bind-mounted update API as well.
-        Invoke-UpdateCommand 'Перезапуск апдейтера' 'docker' @('compose', 'up', '-d', '--no-deps', '--force-recreate', 'updater')
-        [IO.File]::WriteAllText($deployedFile, $revision, $utf8)
-    }
+    # Reload the bind-mounted update API before recording a successful deployment.
+    Invoke-UpdateCommand 'Перезапуск апдейтера' 'docker' @('compose', 'up', '-d', '--no-deps', '--force-recreate', 'updater')
     & (Join-Path $root 'scripts/Write-DeployedVersion.ps1')
-    return $revision.Substring(0, 7)
+    [IO.File]::WriteAllText((Join-Path $queue 'deployed-revision'), $revision, $utf8)
+    return "Медиасервер применил релиз $tag."
 }
 
 function Export-JellyfinSettings {
@@ -181,9 +188,8 @@ try {
                     $message = 'Jellyfin восстановлен и перезапущен. Войди с учётной записью из архива.'
                 }
                 else {
-                    Write-UpdateState 'running' 'Выполняется git pull и запуск Docker Compose.'
-                    $revision = Deploy-MediaUpdate
-                    $message = "Медиасервер применил коммит $revision."
+                    Write-UpdateState 'running' 'Проверяется последний стабильный релиз.'
+                    $message = Deploy-MediaUpdate
                 }
                 $state = 'succeeded'
             }
