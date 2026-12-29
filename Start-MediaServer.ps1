@@ -1,4 +1,4 @@
-param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater, [string]$ExportDirectory)
+param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater)
 
 $ErrorActionPreference = 'Stop'
 $autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
@@ -81,7 +81,7 @@ try {
         $snapshotJson = docker compose run --rm --no-deps -T setup python /setup.py export-jellyfin
         if ($LASTEXITCODE -ne 0) { throw 'Could not export Jellyfin preferences.' }
         $snapshot = ($snapshotJson -join "`n") | ConvertFrom-Json
-        $target = if ($ExportDirectory) { $ExportDirectory } else { Join-Path $PSScriptRoot 'config/jellyfin' }
+        $target = Join-Path $PSScriptRoot 'config/jellyfin'
         [IO.Directory]::CreateDirectory($target) | Out-Null
         $branding = $snapshot.branding | ConvertTo-Json -Depth 10
         $preferences = $snapshot.user | ConvertTo-Json -Depth 10
@@ -142,8 +142,7 @@ try {
 
     [IO.File]::WriteAllText($dashboardStamp, $dashboardFingerprint, $utf8)
 
-    if (-not $FromUpdater -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.git')) -and
-        (Get-Command git -ErrorAction SilentlyContinue)) {
+    if (-not $FromUpdater) {
         $queue = Join-Path $PSScriptRoot '.media-server-update'
         [IO.Directory]::CreateDirectory($queue) | Out-Null
         $updateConfig = docker compose --profile updater config --format json | ConvertFrom-Json

@@ -23,7 +23,7 @@ def update_status():
     if REQUEST.exists():
         if status["state"] == "running":
             return status
-        return {**status, "state": "queued", "url": None, "message": "Запрос передан скрипту Windows."}
+        return {**status, "state": "queued", "message": "Запрос передан скрипту Windows."}
     if time.time() - status["heartbeat"] > 25:
         return {"state": "offline", "message": "Скрипт обновления Windows недоступен. Запусти Start-MediaServer.cmd."}
     return status
@@ -69,8 +69,8 @@ class Handler(BaseHTTPRequestHandler):
         if status["state"] == "offline":
             self.reply(503, status)
             return
-        if action == "export" and "export" not in status.get("actions", []):
-            self.reply(503, {"message": "Скрипт Windows ещё не поддерживает экспорт."})
+        if action not in status.get("actions", ["update"]):
+            self.reply(503, {"message": "Эта операция недоступна на сервере."})
             return
         try:
             with REQUEST.open("xb") as request:

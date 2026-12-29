@@ -38,7 +38,7 @@
       <form aria-label="Обновление медиасервера">
         <input type="password" aria-label="Пароль обновления" placeholder="Пароль обновления" required>
         <button type="submit" value="update">Обновить сервер</button>
-        <button type="submit" value="export" hidden>Экспортировать настройки в PR</button>
+        <button type="submit" value="export" hidden>Экспортировать настройки Jellyfin</button>
       </form>
       <output aria-live="polite"></output>
     </section>
@@ -77,19 +77,12 @@
       const password = updater.querySelector('input');
       const buttons = updater.querySelectorAll('button[type="submit"]');
       const exportButton = updater.querySelector('button[value="export"]');
+      const updateButton = updater.querySelector('button[value="update"]');
       const status = updater.querySelector('output');
       let pending = false;
 
       function show(result) {
         status.textContent = result.message;
-        if (typeof result.url === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[0-9]+$/.test(result.url)) {
-          const link = document.createElement('a');
-          link.href = result.url;
-          link.textContent = 'Открыть черновик PR';
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          status.append(link);
-        }
         const busy = ['queued', 'running', 'offline'].includes(result.state);
         buttons.forEach(button => { button.disabled = busy; });
       }
@@ -106,6 +99,7 @@
           const result = await response.json();
           updater.hidden = false;
           exportButton.hidden = !result.actions?.includes('export');
+          updateButton.hidden = !(result.actions ?? ['update']).includes('update');
           if (!pending) show(result);
         } catch {
           if (!pending) show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
@@ -115,7 +109,7 @@
       form.addEventListener('submit', async event => {
         event.preventDefault();
         const action = event.submitter?.value === 'export' ? 'export' : 'update';
-        if (action === 'export' && !confirm('Отправить оформление и настройки Jellyfin в отдельную ветку на GitHub и открыть черновик PR? В публичном репозитории эти файлы будут видны всем.')) return;
+        if (action === 'export' && !confirm('Сохранить текущие настройки Jellyfin в config/jellyfin вместо предыдущего экспорта?')) return;
         pending = true;
         buttons.forEach(button => { button.disabled = true; });
         try {
