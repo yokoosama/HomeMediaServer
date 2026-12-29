@@ -1,6 +1,5 @@
 ﻿$ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-. (Join-Path $root 'scripts/MediaRelease.ps1')
 $queue = Join-Path $root '.media-server-update'
 $readyFile = Join-Path $queue 'status.json'
 $requestFile = Join-Path $queue 'request'
@@ -63,6 +62,7 @@ function Invoke-UpdateCommand($stage, $program, $arguments) {
 }
 
 function Deploy-MediaUpdate {
+    . (Join-Path $root 'scripts/MediaRelease.ps1')
     $source = Get-MediaReleaseSource $root
     if (-not $source) { throw 'GitHub release repository is not configured.' }
     $tag = Get-LatestMediaReleaseTag $source.repository
