@@ -10,9 +10,12 @@
     h1 { font-size: clamp(2rem, 6vw, 3.5rem); margin: 0; }
     #version { color: #bbcae0; margin: .55rem 0 1.5rem; }
     nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .85rem; }
-    a { display: grid; gap: .4rem; padding: 1.15rem; background: #1b2537; border: 1px solid #35445c; border-radius: .8rem; color: inherit; text-decoration: none; }
+    a { position: relative; display: grid; gap: .4rem; padding: 1.15rem 2.5rem 1.15rem 1.15rem; background: #1b2537; border: 1px solid #35445c; border-radius: .8rem; color: inherit; text-decoration: none; }
     a:hover, a:focus-visible { background: #283750; outline: 2px solid #80d8ea; }
     span { color: #bbcae0; }
+    .health-dot { position: absolute; inset: 1.45rem 1.15rem auto auto; width: .65rem; height: .65rem; border-radius: 50%; background: #8d99ad; }
+    .health-dot[data-state="online"] { background: #4ade80; }
+    .health-dot[data-state="offline"] { background: #fb7185; }
     section { margin-top: 2rem; }
     form { display: flex; flex-wrap: wrap; gap: .6rem; }
     input, button { font: inherit; padding: .65rem .85rem; border: 1px solid #35445c; border-radius: .55rem; }
@@ -27,12 +30,12 @@
     <h1>Медиасервер</h1>
     <p id="version">Версия пока неизвестна</p>
     <nav aria-label="Сервисы">
-      <a data-port="${JELLYFIN_PORT}"><strong>Jellyfin</strong><span>Смотреть медиатеку</span></a>
-      <a data-port="${SEERR_PORT}"><strong>Seerr</strong><span>Запросить фильм или сериал</span></a>
-      <a data-port="${QBITTORRENT_PORT}"><strong>qBittorrent</strong><span>Загрузки и раздачи</span></a>
-      <a data-port="${RADARR_PORT}"><strong>Radarr</strong><span>Фильмы</span></a>
-      <a data-port="${SONARR_PORT}"><strong>Sonarr</strong><span>Сериалы и аниме</span></a>
-      <a data-port="${PROWLARR_PORT}"><strong>Prowlarr</strong><span>Индексаторы</span></a>
+      <a data-port="${JELLYFIN_PORT}" data-service="jellyfin"><strong>Jellyfin</strong><span>Смотреть медиатеку</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
+      <a data-port="${SEERR_PORT}" data-service="seerr"><strong>Seerr</strong><span>Запросить фильм или сериал</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
+      <a data-port="${QBITTORRENT_PORT}" data-service="qbittorrent"><strong>qBittorrent</strong><span>Загрузки и раздачи</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
+      <a data-port="${RADARR_PORT}" data-service="radarr"><strong>Radarr</strong><span>Фильмы</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
+      <a data-port="${SONARR_PORT}" data-service="sonarr"><strong>Sonarr</strong><span>Сериалы и аниме</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
+      <a data-port="${PROWLARR_PORT}" data-service="prowlarr"><strong>Prowlarr</strong><span>Индексаторы</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
     </nav>
     <section id="updater" hidden>
       <form aria-label="Обновление медиасервера">
@@ -49,6 +52,28 @@
       url.port = link.dataset.port;
       link.href = url.href;
     }
+
+    const serviceCards = document.querySelectorAll('a[data-service]');
+    async function refreshServiceHealth() {
+      await Promise.all([...serviceCards].map(async card => {
+        const name = card.dataset.service;
+        const dot = card.querySelector('.health-dot');
+        let online = false;
+        try {
+          const response = await fetch('/api/health/' + name, { cache: 'no-store', redirect: 'manual' });
+          // qBittorrent's protected API still answers when there is no session cookie.
+          online = response.ok || (name === 'qbittorrent' && [401, 403].includes(response.status));
+        } catch {
+          // A network error also means the dashboard could not reach the service.
+        }
+        const label = online ? 'Сервис отвечает' : 'Сервис недоступен';
+        dot.dataset.state = online ? 'online' : 'offline';
+        dot.title = label;
+        dot.setAttribute('aria-label', label);
+      }));
+      setTimeout(refreshServiceHealth, 12000);
+    }
+    refreshServiceHealth();
 
     const versionLabel = document.querySelector('#version');
     async function refreshVersion() {
