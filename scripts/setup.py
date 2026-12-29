@@ -746,7 +746,8 @@ def configure_jellyfin_enhanced(*, install=True):
 
         def find_plugin():
             return next((plugin for plugin in request("Plugins")
-                         if plugin["Id"] == plugin_id and plugin["Status"] != "Superseded"), None)
+                         if plugin["Id"].replace("-", "").lower() == plugin_id.replace("-", "")
+                         and plugin["Status"] != "Superseded"), None)
 
         plugin = find_plugin()
         if plugin is None and install:

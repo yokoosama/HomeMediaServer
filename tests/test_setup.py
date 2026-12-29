@@ -114,5 +114,26 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(request.call_args.kwargs["method"], "POST")
 
 
+    def test_enhanced_configures_plugin_with_compact_jellyfin_id(self):
+        plugin_id = "f69e946a-4b3c-4e9a-8f0a-8d7c1b2c4d9b"
+        route = f"Plugins/{plugin_id}/Configuration"
+        request = Mock(side_effect=lambda path, *args: {
+            "Plugins": [{"Id": plugin_id.replace("-", ""), "Status": "Active"}],
+            route: {"JellyseerrEnabled": False},
+        }.get(path))
+        with patch.object(setup.Path, "is_file", return_value=True), \
+                patch.object(setup.Path, "read_text", side_effect=[
+                    json.dumps({"repositoryUrl": "https://example.com/manifest.json",
+                                "settings": {"JellyseerrEnabled": True}}),
+                    json.dumps({"main": {"apiKey": "test-key"}}),
+                ]), \
+                patch.object(setup, "request_json", return_value={"serverId": "server"}), \
+                patch.object(setup, "jellyfin_session",
+                             return_value=contextlib.nullcontext((request, "server"))):
+            self.assertEqual(setup.configure_jellyfin_enhanced(install=False), 0)
+
+        request.assert_called_with(route, {"JellyseerrEnabled": True, "JellyseerrApiKey": "test-key"})
+
+
 if __name__ == "__main__":
     unittest.main()
