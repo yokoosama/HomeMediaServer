@@ -48,14 +48,13 @@
       link.href = url.href;
     }
 
-    if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+    {
       const updater = document.querySelector('#updater');
       const form = updater.querySelector('form');
       const password = updater.querySelector('input');
       const button = updater.querySelector('button');
       const status = updater.querySelector('output');
       let pending = false;
-      updater.hidden = false;
 
       function show(result) {
         status.textContent = result.message;
@@ -66,8 +65,13 @@
         if (pending) return;
         try {
           const response = await fetch('/api/update', { cache: 'no-store' });
+          if (response.status === 403) {
+            updater.hidden = true;
+            return;
+          }
           if (!response.ok) throw new Error();
           const result = await response.json();
+          updater.hidden = false;
           if (!pending) show(result);
         } catch {
           if (!pending) show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
@@ -84,7 +88,11 @@
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ password: password.value })
           });
-          show(await response.json());
+          if (response.status === 429) {
+            show({ message: 'Слишком много попыток. Подожди немного и повтори вход.' });
+          } else {
+            show(await response.json());
+          }
         } catch {
           show({ state: 'offline', message: 'Не удалось отправить запрос на обновление.' });
         } finally {
