@@ -782,6 +782,11 @@ def configure_jellyfin_enhanced(*, install=True):
         if any(config.get(name) != value for name, value in updates.items()):
             config.update(updates)
             request(route, config)
+            saved = {name.lower(): value for name, value in request(route).items()}
+            unsaved = [name for name, value in integration["settings"].items()
+                       if saved.get(name.lower()) != value]
+            if unsaved:
+                raise RuntimeError("Jellyfin Enhanced did not save: " + ", ".join(unsaved))
         print("Jellyfin Enhanced: Seerr search configured")
         return 0
 

@@ -117,10 +117,17 @@ class SetupTests(unittest.TestCase):
     def test_enhanced_configures_plugin_with_compact_jellyfin_id(self):
         plugin_id = "f69e946a-4b3c-4e9a-8f0a-8d7c1b2c4d9b"
         route = f"Plugins/{plugin_id}/Configuration"
-        request = Mock(side_effect=lambda path, *args: {
-            "Plugins": [{"Id": plugin_id.replace("-", ""), "Status": "Active"}],
-            route: {"JellyseerrEnabled": False},
-        }.get(path))
+        saved = {"JellyseerrEnabled": False}
+
+        def handle_request(path, payload=None):
+            if path == "Plugins":
+                return [{"Id": plugin_id.replace("-", ""), "Status": "Active"}]
+            if payload is not None:
+                saved.update(payload)
+                return None
+            return dict(saved)
+
+        request = Mock(side_effect=handle_request)
         with patch.object(setup.Path, "is_file", return_value=True), \
                 patch.object(setup.Path, "read_text", side_effect=[
                     json.dumps({"repositoryUrl": "https://example.com/manifest.json",
@@ -132,7 +139,8 @@ class SetupTests(unittest.TestCase):
                              return_value=contextlib.nullcontext((request, "server"))):
             self.assertEqual(setup.configure_jellyfin_enhanced(install=False), 0)
 
-        request.assert_called_with(route, {"JellyseerrEnabled": True, "JellyseerrApiKey": "test-key"})
+        request.assert_any_call(route, {"JellyseerrEnabled": True, "JellyseerrApiKey": "test-key"})
+        request.assert_called_with(route)
 
 
 if __name__ == "__main__":
