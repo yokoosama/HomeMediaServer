@@ -25,8 +25,25 @@ services:
       JELLYFIN_PORT: ${JELLYFIN_PORT:-8096}
     volumes:
       - ./dashboard/index.html.template:/etc/nginx/templates/index.html.template:ro
+      - ./dashboard/default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./.media-server-update/public:/version:ro
     ports:
-      - "${LAN_BIND_IP:-127.0.0.1}:${DASHBOARD_PORT:-8080}:80"
+      - "${JELLYFIN_BIND_IP:-${LAN_BIND_IP:-127.0.0.1}}:${DASHBOARD_PORT:-8080}:80"
+    restart: unless-stopped
+
+  updater:
+    image: python:3.13-alpine
+    profiles: [updater]
+    environment:
+      UPDATER_PASSWORD: ${UPDATER_PASSWORD:-}
+    volumes:
+      - ./updater/request_server.py:/request_server.py:ro
+      - ./.media-server-update:/queue
+    command: ["python", "-u", "/request_server.py"]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
     restart: unless-stopped
 
   flaresolverr:
@@ -41,7 +58,8 @@ services:
     restart: unless-stopped
 
   byparr:
-    image: ghcr.io/thephaseless/byparr:v3.1.1
+    image: ghcr.io/thephaseless/byparr:3.1.1
+    profiles: [byparr]
     shm_size: 1gb
     tmpfs:
       - /tmp:exec,mode=1777,size=1G
@@ -113,7 +131,11 @@ services:
       - "${LAN_BIND_IP:-127.0.0.1}:${SEERR_PORT:-5055}:5055"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:5055/api/v1/status"]
+      test:
+        - CMD
+        - node
+        - -e
+        - 'fetch("http://127.0.0.1:5055/api/v1/settings/public").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))'
       start_period: 20s
       timeout: 3s
       interval: 15s
@@ -154,10 +176,11 @@ services:
       - radarr
       - sonarr
       - prowlarr
-      - byparr
       - jellyseerr
       - jellyfin
     environment:
+      ARR_ADMIN_USERNAME: ${ARR_ADMIN_USERNAME:-}
+      ARR_ADMIN_PASSWORD: ${ARR_ADMIN_PASSWORD:-}
       RUTRACKER_USERNAME: ${RUTRACKER_USERNAME:-}
       RUTRACKER_PASSWORD: ${RUTRACKER_PASSWORD:-}
       QBITTORRENT_USER: ${QBITTORRENT_USER:-admin}
@@ -178,6 +201,7 @@ services:
       SEERR_SONARR_ANIME_PROFILE: ${SEERR_SONARR_ANIME_PROFILE:-}
     volumes:
       - ./scripts/setup.py:/setup.py:ro
+      - ./config/jellyfin:/desired/jellyfin:ro
       - radarr-config:/configs/radarr:ro
       - sonarr-config:/configs/sonarr:ro
       - prowlarr-config:/configs/prowlarr:ro

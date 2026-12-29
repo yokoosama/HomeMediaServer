@@ -1,4 +1,4 @@
-param([switch]$Unattended)
+param([switch]$Unattended, [switch]$ExportJellyfin, [switch]$FromUpdater)
 
 $ErrorActionPreference = 'Stop'
 $autoTvMarker = '# Enable Jellyfin on the LAN after successful setup.'
@@ -17,13 +17,27 @@ function New-SetupPassword {
 }
 
 function Get-HomeNetworkAddress {
-    $configurations = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway }
-    foreach ($configuration in $configurations) {
-        foreach ($address in $configuration.IPv4Address.IPAddress) {
-            if ($address -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
-                return $address
+    try {
+        $interfaces = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
+        foreach ($interface in $interfaces) {
+            if ($interface.OperationalStatus -ne 'Up') { continue }
+
+            $properties = $interface.GetIPProperties()
+            $gateway = $properties.GatewayAddresses | Where-Object {
+                $_.Address.AddressFamily -eq 'InterNetwork' -and -not $_.Address.Equals([System.Net.IPAddress]::Any)
+            }
+            if (-not $gateway) { continue }
+
+            foreach ($unicast in $properties.UnicastAddresses) {
+                $address = $unicast.Address.IPAddressToString
+                if ($address -match '^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.)') {
+                    return $address
+                }
             }
         }
+    }
+    catch [System.Net.NetworkInformation.NetworkInformationException] {
+        Write-Warning 'Windows could not enumerate network addresses. See README for manual TV connection.'
     }
 }
 
@@ -34,15 +48,17 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 Push-Location $PSScriptRoot
 $startLock = $null
 try {
-    try {
-        $lockPath = Join-Path $PSScriptRoot '.media-server-start.lock'
-        $startLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
-    }
-    catch [IO.IOException] {
-        # Windows sharing violation: another launcher owns the file handle.
-        if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
-        Write-Host 'Media server startup is already running.'
-        return
+    if (-not $FromUpdater) {
+        try {
+            $lockPath = Join-Path $PSScriptRoot '.media-server-start.lock'
+            $startLock = [IO.File]::Open($lockPath, 'OpenOrCreate', 'ReadWrite', 'None')
+        }
+        catch [IO.IOException] {
+            # Windows sharing violation: another launcher owns the file handle.
+            if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
+            Write-Host 'Media server startup is already running.'
+            return
+        }
     }
 
     $dockerDeadline = (Get-Date).AddSeconds(120)
@@ -58,6 +74,22 @@ try {
     }
 
     $envPath = Join-Path $PSScriptRoot '.env'
+    if ($ExportJellyfin) {
+        if (-not (Test-Path -LiteralPath $envPath)) {
+            throw 'Export requires an existing .env and a running Jellyfin server.'
+        }
+        $snapshotJson = docker compose run --rm --no-deps -T setup python /setup.py export-jellyfin
+        if ($LASTEXITCODE -ne 0) { throw 'Could not export Jellyfin preferences.' }
+        $snapshot = ($snapshotJson -join "`n") | ConvertFrom-Json
+        $target = Join-Path $PSScriptRoot 'config/jellyfin'
+        $branding = $snapshot.branding | ConvertTo-Json -Depth 10
+        $preferences = $snapshot.user | ConvertTo-Json -Depth 10
+        [IO.File]::WriteAllText((Join-Path $target 'branding.json'), ($branding + "`n"), $utf8)
+        [IO.File]::WriteAllText((Join-Path $target 'custom.css'), [string]$snapshot.css, $utf8)
+        [IO.File]::WriteAllText((Join-Path $target 'user.json'), ($preferences + "`n"), $utf8)
+        Write-Host "Exported Jellyfin preferences to $target"
+        return
+    }
     if (-not (Test-Path -LiteralPath $envPath)) {
         $mediaRoot = 'D:/dem0n/media'
         if (-not (Test-Path -LiteralPath 'D:/' -PathType Container)) {
@@ -82,17 +114,66 @@ try {
         }
     }
 
-    docker compose up -d --wait --wait-timeout 180
-    if ($LASTEXITCODE -ne 0) { throw 'Compose could not start the media stack.' }
+    [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot '.media-server-update/public')) | Out-Null
+    $coreServices = @($config.services.PSObject.Properties.Name | Where-Object { $_ -notin @('jellyseerr', 'byparr', 'setup') })
+    docker compose up -d --wait --wait-timeout 180 @coreServices
+    if ($LASTEXITCODE -ne 0) {
+        $composeExitCode = $LASTEXITCODE
+        docker compose ps --all
+        throw "Docker Compose exited with code $composeExitCode. See the Docker error and service statuses above."
+    }
+
+    if (-not $FromUpdater -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.git')) -and
+        (Get-Command git -ErrorAction SilentlyContinue)) {
+        $queue = Join-Path $PSScriptRoot '.media-server-update'
+        [IO.Directory]::CreateDirectory($queue) | Out-Null
+        $updateConfig = docker compose --profile updater config --format json | ConvertFrom-Json
+        if ($LASTEXITCODE -eq 0) {
+            if (-not $updateConfig.services.updater.environment.UPDATER_PASSWORD) {
+                $passwordLine = "UPDATER_PASSWORD=$(New-SetupPassword)"
+                $contents = [IO.File]::ReadAllText($envPath)
+                if ($contents -match '(?m)^UPDATER_PASSWORD=.*$') {
+                    $contents = $contents -replace '(?m)^UPDATER_PASSWORD=.*$', $passwordLine
+                }
+                else {
+                    $contents = $contents.TrimEnd() + "`n`n$passwordLine`n"
+                }
+                [IO.File]::WriteAllText($envPath, $contents, $utf8)
+            }
+            docker compose up -d --no-deps updater
+            if ($LASTEXITCODE -eq 0) {
+                $watcher = Join-Path $PSScriptRoot 'updater/Watch-MediaUpdates.ps1'
+                Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$watcher`""
+            }
+            else {
+                Write-Warning 'Dashboard updater could not start.'
+            }
+        }
+        else {
+            Write-Warning 'Could not read dashboard updater configuration.'
+        }
+    }
+
+    docker compose up -d --no-deps jellyseerr
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'Seerr could not start. Jellyfin and the other media services can still run.'
+    }
+
+    docker compose up -d --no-deps byparr
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'Byparr could not start. Jellyfin and the other media services can still run.'
+    }
 
     $setupConfig = docker compose --profile setup config --format json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Could not read setup configuration.' }
     $setupEnv = $setupConfig.services.setup.environment
     if ($setupEnv.QBITTORRENT_PASSWORD -or $setupEnv.JELLYFIN_ADMIN_PASSWORD -or
-        $setupEnv.RUTRACKER_USERNAME -or $setupEnv.RUTRACKER_PASSWORD) {
+        $setupEnv.ARR_ADMIN_PASSWORD -or $setupEnv.RUTRACKER_USERNAME -or $setupEnv.RUTRACKER_PASSWORD) {
         $previousPassword = $env:QBITTORRENT_INITIAL_PASSWORD
         try {
-            if ($setupEnv.QBITTORRENT_PASSWORD -and -not $setupEnv.QBITTORRENT_INITIAL_PASSWORD) {
+            $initialPassword = $setupEnv.QBITTORRENT_INITIAL_PASSWORD
+            if ($setupEnv.QBITTORRENT_PASSWORD -and
+                (-not $initialPassword -or $initialPassword -ceq $setupEnv.QBITTORRENT_PASSWORD)) {
                 $logs = docker compose logs --no-color qbittorrent
                 $temporaryPasswords = [regex]::Matches(($logs -join "`n"), 'temporary password is provided for this session:\s*(\S+)')
                 if ($temporaryPasswords.Count -gt 0) {
@@ -116,8 +197,8 @@ try {
         $previousBindIp = $env:JELLYFIN_BIND_IP
         try {
             $env:JELLYFIN_BIND_IP = '0.0.0.0'
-            docker compose up -d --no-deps jellyfin
-            if ($LASTEXITCODE -ne 0) { throw 'Could not publish Jellyfin on the local network.' }
+            docker compose up -d --no-deps jellyfin dashboard
+            if ($LASTEXITCODE -ne 0) { throw 'Could not publish Jellyfin and the dashboard on the local network.' }
         }
         finally {
             $env:JELLYFIN_BIND_IP = $previousBindIp
@@ -128,11 +209,16 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not read Compose configuration.' }
     }
 
+    if (-not $FromUpdater) {
+        & (Join-Path $PSScriptRoot 'scripts/Write-DeployedVersion.ps1')
+    }
+
     $dashboardPort = $config.services.dashboard.ports[0].published
     $jellyfinPort = $config.services.jellyfin.ports | Where-Object { $_.target -eq 8096 }
     Write-Host "Dashboard: http://localhost:$dashboardPort"
     if ($lanAddress -and $jellyfinPort.host_ip -in @('0.0.0.0', $lanAddress)) {
         Write-Host ('Jellyfin on TV: http://{0}:{1}' -f $lanAddress, $jellyfinPort.published)
+        Write-Host ('Dashboard on LAN: http://{0}:{1}' -f $lanAddress, $dashboardPort)
         Write-Host ("Jellyfin username: {0}. Password: JELLYFIN_ADMIN_PASSWORD in .env" -f $setupEnv.JELLYFIN_ADMIN_USER)
     }
     elseif (-not $lanAddress) {

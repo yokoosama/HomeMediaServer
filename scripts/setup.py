@@ -1,9 +1,11 @@
 """Configure the media services through the services' HTTP APIs."""
 
+from contextlib import contextmanager
 from http.cookiejar import CookieJar
 import json
 import os
 from pathlib import Path
+import sys
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -13,16 +15,19 @@ from xml.etree import ElementTree
 
 def wait_for(check, service):
     deadline = time.monotonic() + 120
+    last_error = None
     while time.monotonic() < deadline:
         try:
             return check()
-        except (OSError, ElementTree.ParseError):
+        except (OSError, ElementTree.ParseError) as error:
+            last_error = error
             time.sleep(2)
-    raise RuntimeError(f"{service} did not become ready within 120 seconds")
+    raise RuntimeError(f"{service} did not become ready within 120 seconds. Last error: {last_error}")
 
 
 class Arr:
     def __init__(self, service, port, api_version):
+        self.service = service
         config = ElementTree.parse(Path("/configs") / service / "config.xml")
         self.key = config.findtext("ApiKey")
         self.base_path = (config.findtext("UrlBase") or "").rstrip("/")
@@ -51,7 +56,33 @@ class Arr:
         payload = schema
         payload.update(name=name, **options)
         set_provider_fields(payload, fields)
-        self.request(route, payload)
+        print(f"{self.service}: saving {name} ({route})")
+        self.request(route, payload, timeout=90)
+
+
+def configure_arr_login(arr, username, password):
+    config = arr.request("config/host")
+    if config.get("username") or config.get("authenticationMethod") not in {"none", "forms"}:
+        return
+
+    started_at = arr.request("system/status")["startTime"]
+    config.update(
+        authenticationMethod="forms",
+        authenticationRequired="enabled",
+        username=username,
+        password=password,
+        passwordConfirmation=password,
+    )
+    arr.request(f"config/host/{config['id']}", config, method="PUT")
+    arr.request("system/restart", method="POST")
+
+    def check_restarted():
+        status = arr.request("system/status")
+        if status["startTime"] == started_at or status["authentication"] != "forms":
+            raise OSError("the service has not restarted with forms authentication yet")
+
+    wait_for(check_restarted, arr.service)
+    print(f"{arr.service}: web login configured")
 
 
 def set_provider_fields(provider, values):
@@ -125,25 +156,48 @@ def configure_rutracker(prowlarr, username, password):
 
 def configure_qbittorrent(user, password, initial_password):
     base = "http://qbittorrent:5080"
-    opener = build_opener(HTTPCookieProcessor(CookieJar()))
+    cookies = CookieJar()
+    opener = build_opener(HTTPCookieProcessor(cookies))
 
-    def request(route, form=None):
+    def open_request(route, form=None):
         data = urlencode(form).encode() if form is not None else None
         req = Request(f"{base}/api/v2/{route}", data, {"Referer": base + "/"})
-        with opener.open(req, timeout=15) as response:
+        try:
+            return opener.open(req, timeout=15)
+        except (TimeoutError, URLError) as error:
+            if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+                raise TimeoutError(f"{req.get_method()} qBittorrent /api/v2/{route} timed out") from None
+            raise
+
+    def request(route, form=None):
+        with open_request(route, form) as response:
             return response.read()
 
     def login(value):
+        # qBittorrent accepts a valid session without checking the submitted password.
+        cookies.clear()
         try:
-            return request("auth/login", {"username": user, "password": value}).strip() == b"Ok."
+            with open_request("auth/login", {"username": user, "password": value}) as response:
+                return response.status == 204 or response.read().strip() == b"Ok."
         except HTTPError as error:
-            if error.code in (401, 403):
+            if error.code == 401:
                 return False
+            if error.code == 403:
+                raise RuntimeError(
+                    "qBittorrent blocked the login request (HTTP 403). Check its logs for an IP ban or WebUI host restriction."
+                ) from None
             raise
 
     authorized = wait_for(lambda: login(password), "qBittorrent")
-    if not authorized and not (initial_password and login(initial_password)):
-        raise RuntimeError("qBittorrent login failed. Check QBITTORRENT_PASSWORD and the temporary password.")
+    if not authorized:
+        if not initial_password or initial_password == password:
+            raise RuntimeError(
+                "qBittorrent rejected QBITTORRENT_PASSWORD. For a fresh install, leave "
+                "QBITTORRENT_INITIAL_PASSWORD empty for auto-detection or use the temporary password from "
+                "'docker compose logs qbittorrent'. For an existing install, use its current password."
+            )
+        if not login(initial_password):
+            raise RuntimeError("qBittorrent rejected both passwords. Check the latest container logs for a new temporary password.")
 
     preferences = json.loads(request("app/preferences"))
     if preferences["save_path"].rstrip("/") != "/data/torrents":
@@ -170,12 +224,94 @@ def request_json(url, payload=None, *, method=None, headers=None, timeout=30):
     if payload is not None:
         data = json.dumps(payload).encode()
         headers["Content-Type"] = "application/json"
-    with urlopen(Request(url, data, headers, method=method), timeout=timeout) as response:
-        body = response.read()
-        return json.loads(body) if body else None
+    request = Request(url, data, headers, method=method)
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            body = response.read()
+    except (TimeoutError, URLError) as error:
+        if isinstance(error, TimeoutError) or isinstance(getattr(error, "reason", None), TimeoutError):
+            endpoint = url.partition("?")[0]
+            raise TimeoutError(f"{request.get_method()} {endpoint} timed out after {timeout} seconds") from None
+        raise
+    return json.loads(body) if body else None
 
 
-def configure_jellyfin(username, password):
+JELLYFIN_CONFIG_DIR = Path("/desired/jellyfin")
+JELLYFIN_BRANDING_ROUTE = "System/Configuration/Branding"
+JELLYFIN_DISPLAY_ROUTE = "DisplayPreferences/usersettings?client=emby"
+JELLYFIN_USER_FIELDS = {
+    "AudioLanguagePreference", "PlayDefaultAudioTrack", "SubtitleLanguagePreference",
+    "SubtitleMode", "DisplayCollectionsView", "DisplayMissingEpisodes", "HidePlayedInLatest",
+    "RememberAudioSelections", "RememberSubtitleSelections", "EnableNextEpisodeAutoPlay",
+}
+JELLYFIN_DISPLAY_FIELDS = {"ShowBackdrop", "ShowSidebar", "ScrollDirection"}
+JELLYFIN_WEB_FIELDS = {
+    "tvhome", "dashboardTheme", "skipBackLength", "skipForwardLength",
+    "enableNextVideoInfoOverlay", "useEpisodeImagesInNextUpAndResume",
+}
+
+
+def portable_web_preferences(values):
+    return {
+        name: value for name, value in values.items()
+        if name in JELLYFIN_WEB_FIELDS
+        or (name.startswith("homesection") and name.removeprefix("homesection").isdigit())
+    }
+
+
+def apply_jellyfin_user_preferences(request):
+    path = JELLYFIN_CONFIG_DIR / "user.json"
+    if not path.is_file():
+        return
+    desired = json.loads(path.read_text(encoding="utf-8-sig"))
+    user = desired.get("configuration", {})
+    display = desired.get("display", {})
+    web = desired.get("web", {})
+    if user.keys() - JELLYFIN_USER_FIELDS or display.keys() - JELLYFIN_DISPLAY_FIELDS or web != portable_web_preferences(web):
+        raise RuntimeError("config/jellyfin/user.json includes unsupported preferences; export a new copy")
+
+    if user:
+        current = request("Users/Me")["Configuration"]
+        if any(current.get(name) != value for name, value in user.items()):
+            request("Users/Configuration", {**current, **user})
+    if display or web:
+        current = request(JELLYFIN_DISPLAY_ROUTE)
+        current_web = current.get("CustomPrefs") or {}
+        updated = {**current, **display, "CustomPrefs": {**current_web, **web}}
+        if updated != current:
+            request(JELLYFIN_DISPLAY_ROUTE, updated)
+    print("Jellyfin: user and web display preferences checked")
+
+
+def apply_jellyfin_branding(request):
+    branding_file = JELLYFIN_CONFIG_DIR / "branding.json"
+    css_file = JELLYFIN_CONFIG_DIR / "custom.css"
+    desired = json.loads(branding_file.read_text(encoding="utf-8-sig")) if branding_file.is_file() else {}
+    field_types = {"LoginDisclaimer": str, "SplashscreenEnabled": bool}
+    if not isinstance(desired, dict) or any(
+        name not in field_types or not isinstance(value, field_types[name])
+        for name, value in desired.items()
+    ):
+        raise RuntimeError("config/jellyfin/branding.json accepts LoginDisclaimer (string) and SplashscreenEnabled (boolean)")
+    if css_file.is_file():
+        desired["CustomCss"] = css_file.read_text(encoding="utf-8-sig")
+    if not desired:
+        return
+
+    current = request(JELLYFIN_BRANDING_ROUTE)
+    if any(current.get(name) != value for name, value in desired.items()):
+        updated = {
+            "LoginDisclaimer": current.get("LoginDisclaimer"),
+            "CustomCss": current.get("CustomCss"),
+            "SplashscreenEnabled": current["SplashscreenEnabled"],
+        }
+        updated.update(desired)
+        request(JELLYFIN_BRANDING_ROUTE, updated)
+        print("Jellyfin: branding applied")
+
+
+@contextmanager
+def jellyfin_session(username, password, *, initialize=False):
     base = "http://jellyfin:8096"
     headers = {
         "Authorization": 'MediaBrowser Client="Media Setup", Device="Docker", '
@@ -187,6 +323,8 @@ def configure_jellyfin(username, password):
 
     status = wait_for(lambda: request("System/Info/Public"), "Jellyfin")
     fresh = status["StartupWizardCompleted"] is False
+    if fresh and not initialize:
+        raise RuntimeError("Complete Jellyfin setup before exporting preferences")
     if fresh:
         # Jellyfin 12.4 creates the first user when this endpoint is read.
         request("Startup/User")
@@ -202,10 +340,29 @@ def configure_jellyfin(username, password):
         raise RuntimeError("JELLYFIN_ADMIN_USER must be a Jellyfin administrator")
     headers["Authorization"] += f', Token="{login["AccessToken"]}"'
 
-    if fresh:
-        request("Startup/RemoteAccess", {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False})
-        request("Startup/Complete", method="POST")
+    try:
+        if fresh:
+            request("Startup/RemoteAccess", {"EnableRemoteAccess": True, "EnableAutomaticPortMapping": False})
+            request("Startup/Complete", method="POST")
+        yield request, status["Id"]
+    finally:
+        try:
+            request("Sessions/Logout", method="POST")
+        except OSError:
+            print("Jellyfin: could not close the setup session", file=sys.stderr)
 
+
+def configure_jellyfin(username, password):
+    print("Jellyfin: checking API and libraries")
+    with jellyfin_session(username, password, initialize=True) as (request, server_id):
+        names = configure_jellyfin_libraries(request)
+        apply_jellyfin_branding(request)
+        apply_jellyfin_user_preferences(request)
+    print("Jellyfin: libraries configured")
+    return server_id, names
+
+
+def configure_jellyfin_libraries(request):
     libraries = (
         (os.environ["JELLYFIN_MOVIES_NAME"], "movies", "/library/movies"),
         (os.environ["JELLYFIN_TVSHOWS_NAME"], "tvshows", "/library/tvshows"),
@@ -228,9 +385,31 @@ def configure_jellyfin(username, password):
         request(f"Library/VirtualFolders?{query}", {}, method="POST")
         selected_names.add(name)
 
-    request("Sessions/Logout", method="POST")
-    print("Jellyfin: libraries configured")
-    return status["Id"], selected_names
+    return selected_names
+
+
+def export_jellyfin():
+    password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
+    if not password:
+        raise RuntimeError("Set JELLYFIN_ADMIN_PASSWORD to the current Jellyfin password before exporting")
+
+    with jellyfin_session(os.environ["JELLYFIN_ADMIN_USER"], password) as (request, _):
+        branding = request(JELLYFIN_BRANDING_ROUTE)
+        user = request("Users/Me")["Configuration"]
+        display = request(JELLYFIN_DISPLAY_ROUTE)
+        snapshot = {
+            "branding": {
+                "LoginDisclaimer": branding.get("LoginDisclaimer") or "",
+                "SplashscreenEnabled": branding["SplashscreenEnabled"],
+            },
+            "css": branding.get("CustomCss") or "",
+            "user": {
+                "configuration": {name: value for name, value in user.items() if name in JELLYFIN_USER_FIELDS},
+                "display": {name: value for name, value in display.items() if name in JELLYFIN_DISPLAY_FIELDS},
+                "web": portable_web_preferences(display.get("CustomPrefs") or {}),
+            },
+        }
+    print(json.dumps(snapshot, sort_keys=True))
 
 
 def quality_profile(arr, variable):
@@ -251,7 +430,12 @@ def configure_seerr(apps, jellyfin=None, username=None, password=None):
         headers = {"X-Api-Key": key} if key else {}
         return request_json(f"{base}/{route}", payload, method=method, headers=headers)
 
-    public = wait_for(lambda: request("settings/public"), "Seerr")
+    print("Seerr: checking API and service connections")
+    try:
+        public = wait_for(lambda: request("settings/public"), "Seerr")
+    except RuntimeError as error:
+        print(f"Seerr setup skipped: {error}. Check 'docker compose logs --tail 60 jellyseerr'.")
+        return
     fresh = not public["initialized"]
     if fresh and jellyfin is None:
         print("Seerr: set JELLYFIN_ADMIN_PASSWORD to run automatic setup.")
@@ -259,7 +443,8 @@ def configure_seerr(apps, jellyfin=None, username=None, password=None):
 
     settings = json.loads(settings_file.read_text())
     if fresh and not settings["jellyfin"]["ip"]:
-        login = {"hostname": "jellyfin", "port": 8096, "useSsl": False,
+        # Seerr 3.5.2 interpolates urlBase directly when building the Jellyfin URL.
+        login = {"hostname": "jellyfin", "port": 8096, "useSsl": False, "urlBase": "",
                  "username": username, "password": password, "serverType": 2}
         if os.environ["SEERR_ADMIN_EMAIL"]:
             login["email"] = os.environ["SEERR_ADMIN_EMAIL"]
@@ -293,15 +478,29 @@ def configure_seerr(apps, jellyfin=None, username=None, password=None):
         external_url = f"http://{host}:{port}{arr.base_path}"
         route = f"settings/{service}"
         instances = request(route, key=key)
-        for instance in instances:
-            if instance["hostname"] == service and instance.get("externalUrl") != external_url:
-                instance["externalUrl"] = external_url
+        is_radarr = service == "radarr"
+        profile_variable = f"SEERR_{service.upper()}_PROFILE"
+        anime_variable = "SEERR_SONARR_ANIME_PROFILE"
+        managed = [instance for instance in instances if instance["hostname"] == service]
+        default = next((instance for instance in managed if instance["isDefault"] and not instance["is4k"]), None)
+        profile_settings = {}
+        if default is not None and os.environ[profile_variable]:
+            profile = quality_profile(arr, profile_variable)
+            profile_settings.update(activeProfileId=profile["id"], activeProfileName=profile["name"])
+        if default is not None and not is_radarr and os.environ[anime_variable]:
+            anime = quality_profile(arr, anime_variable)
+            profile_settings.update(activeAnimeProfileId=anime["id"], activeAnimeProfileName=anime["name"])
+        for instance in managed:
+            changes = {"externalUrl": external_url}
+            if instance is default:
+                changes.update(profile_settings)
+            if any(instance.get(name) != value for name, value in changes.items()):
+                instance.update(changes)
                 request(f"{route}/{instance['id']}", instance, method="PUT", key=key)
         if jellyfin is None or instances:
             continue
 
-        is_radarr = service == "radarr"
-        profile = quality_profile(arr, f"SEERR_{service.upper()}_PROFILE")
+        profile = quality_profile(arr, profile_variable)
         payload = {
             "name": service.capitalize(), "hostname": service, "port": 7878 if is_radarr else 8989,
             "apiKey": arr.key, "useSsl": False, "baseUrl": arr.base_path, "externalUrl": external_url,
@@ -331,8 +530,11 @@ def main():
     jellyfin_user = os.environ["JELLYFIN_ADMIN_USER"]
     tracker_user = os.environ["RUTRACKER_USERNAME"].strip()
     tracker_password = os.environ["RUTRACKER_PASSWORD"]
+    arr_user = os.environ.get("ARR_ADMIN_USERNAME") or jellyfin_user
+    arr_password = os.environ.get("ARR_ADMIN_PASSWORD") or jellyfin_password
     prowlarr = None
     if qbit_password:
+        print("qBittorrent: configuring access and download paths")
         if len(qbit_password) < 6:
             raise RuntimeError("Set QBITTORRENT_PASSWORD to a strong password of at least 6 characters")
         configure_qbittorrent(os.environ["QBITTORRENT_USER"], qbit_password,
@@ -345,6 +547,7 @@ def main():
     )
     configured_apps = {}
     for name, port, folders, category_field in apps:
+        print(f"{name}: checking API and library roots")
         arr = wait_for(lambda: Arr(name, port, "v3"), name)
         for folder in folders:
             arr.add_root(f"/data/{folder}")
@@ -362,7 +565,16 @@ def main():
             )
         configured_apps[name] = arr
     jellyfin = configure_jellyfin(jellyfin_user, jellyfin_password) if jellyfin_password else None
-    configure_seerr(configured_apps, jellyfin, jellyfin_user, jellyfin_password)
+    # Seerr is optional; do not prevent the launcher from publishing a configured
+    # Jellyfin on the LAN if Seerr fails after its readiness check.
+    try:
+        configure_seerr(configured_apps, jellyfin, jellyfin_user, jellyfin_password)
+    except HTTPError as error:
+        print(f"Seerr setup failed: HTTP {error.code} from {error.url}. "
+              "Continuing without Seerr. Check 'docker compose logs --tail 60 jellyseerr'.")
+    except (RuntimeError, OSError, ValueError, StopIteration, KeyError) as error:
+        print(f"Seerr setup failed: {error}. Continuing without Seerr. "
+              "Check 'docker compose logs --tail 60 jellyseerr'.")
 
     if tracker_user and tracker_password:
         try:
@@ -376,10 +588,22 @@ def main():
     elif tracker_user or tracker_password:
         print("RuTracker setup skipped: set both RUTRACKER_USERNAME and RUTRACKER_PASSWORD in .env.")
 
+    if arr_password:
+        if prowlarr is None:
+            prowlarr = wait_for(lambda: Arr("prowlarr", 9696, "v1"), "Prowlarr")
+        for arr in (*configured_apps.values(), prowlarr):
+            configure_arr_login(arr, arr_user, arr_password)
+
+
 
 if __name__ == "__main__":
     try:
-        main()
+        if sys.argv[1:] == ["export-jellyfin"]:
+            export_jellyfin()
+        elif len(sys.argv) == 1:
+            main()
+        else:
+            raise RuntimeError("Expected no arguments or export-jellyfin")
     except HTTPError as error:
         raise SystemExit(f"Setup failed: HTTP {error.code} from {error.url}") from None
     except (RuntimeError, OSError, ValueError, StopIteration) as error:
