@@ -41,7 +41,8 @@ services:
     restart: unless-stopped
 
   byparr:
-    image: ghcr.io/thephaseless/byparr:v3.1.1
+    image: ghcr.io/thephaseless/byparr:3.1.1
+    profiles: [byparr]
     shm_size: 1gb
     tmpfs:
       - /tmp:exec,mode=1777,size=1G
@@ -154,7 +155,6 @@ services:
       - radarr
       - sonarr
       - prowlarr
-      - byparr
       - jellyseerr
       - jellyfin
     environment:

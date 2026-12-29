@@ -85,6 +85,11 @@ try {
     docker compose up -d --wait --wait-timeout 180
     if ($LASTEXITCODE -ne 0) { throw 'Compose could not start the media stack.' }
 
+    docker compose up -d --no-deps byparr
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning 'Byparr could not start. Jellyfin and the other media services can still run.'
+    }
+
     $setupConfig = docker compose --profile setup config --format json | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'Could not read setup configuration.' }
     $setupEnv = $setupConfig.services.setup.environment
