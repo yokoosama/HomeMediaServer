@@ -195,10 +195,10 @@ docker compose logs --tail 100 jellyfin jellyseerr
 dotnet tool restore
 dotnet aspire publish --output-path ./aspire-output --non-interactive
 Copy-Item ./aspire-output/docker-compose.yaml ./docker-compose.yml
-python tests/check_compose.py ./aspire-output/docker-compose.yaml
+dotnet test AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj
 ```
 
-Коммить изменения AppHost вместе со сгенерированным `docker-compose.yml`. CI повторяет публикацию, проверяет совпадение файлов и сравнивает модели, которые Docker Compose строит со значениями по умолчанию и с тестовым `.env`. В каждом сценарии проверяются обычный запуск и все профили.
+Коммить изменения AppHost вместе со сгенерированным `docker-compose.yml`. Тесты в `AppHost.Tests` проверяют модель через `Aspire.Hosting.Testing` и запускают `aspire publish`. Опубликованный и сохранённый файлы сравниваются, а Docker Compose проверяет их со значениями по умолчанию и с тестовым `.env`, с обычным набором сервисов и со всеми профилями. Для запуска тестов нужны .NET 10, восстановленный через `dotnet tool restore` Aspire CLI и команда `docker compose`.
 
 Для установки и обновлений на Windows используется готовый `docker-compose.yml` из корня репозитория. Пользовательский `.env` по-прежнему читается на сервере. SDK .NET и CLI Aspire нужны только при генерации.
 

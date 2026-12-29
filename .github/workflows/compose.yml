@@ -26,12 +26,8 @@ jobs:
           python-version: '3.13'
       - name: Install Aspire CLI
         run: dotnet tool restore
-      - name: Publish Compose
-        run: dotnet aspire publish --output-path "$RUNNER_TEMP/media-stack" --non-interactive --nologo
-      - name: Compare Compose with defaults and test overrides
-        run: python tests/check_compose.py "$RUNNER_TEMP/media-stack/docker-compose.yaml"
-      - name: Verify the checked-in artifact was regenerated
-        run: diff -u docker-compose.yml "$RUNNER_TEMP/media-stack/docker-compose.yaml"
+      - name: Test Aspire and published Compose
+        run: dotnet test AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj
       - name: Test setup
         run: python -m unittest discover -s tests -v
 
