@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.cookiejar import CookieJar
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import time
@@ -259,18 +260,119 @@ def request_json(url, payload=None, *, method=None, headers=None, timeout=30):
 
 
 JELLYFIN_CONFIG_DIR = Path("/desired/jellyfin")
-JELLYFIN_BRANDING_ROUTE = "System/Configuration/Branding"
+JELLYFIN_BRANDING_ROUTE = "Branding/Configuration"
 JELLYFIN_DISPLAY_ROUTE = "DisplayPreferences/usersettings?client=emby"
 JELLYFIN_USER_FIELDS = {
     "AudioLanguagePreference", "PlayDefaultAudioTrack", "SubtitleLanguagePreference",
     "SubtitleMode", "DisplayCollectionsView", "DisplayMissingEpisodes", "HidePlayedInLatest",
     "RememberAudioSelections", "RememberSubtitleSelections", "EnableNextEpisodeAutoPlay",
+    "CastReceiverId",
 }
-JELLYFIN_DISPLAY_FIELDS = {"ShowBackdrop", "ShowSidebar", "ScrollDirection"}
+JELLYFIN_DISPLAY_FIELDS = {
+    "ShowBackdrop", "ShowSidebar", "ScrollDirection", "ViewType", "SortBy", "IndexBy",
+    "RememberIndexing", "RememberSorting", "SortOrder", "PrimaryImageHeight", "PrimaryImageWidth",
+}
 JELLYFIN_WEB_FIELDS = {
     "tvhome", "dashboardTheme", "skipBackLength", "skipForwardLength",
-    "enableNextVideoInfoOverlay", "useEpisodeImagesInNextUpAndResume",
+    "enableNextVideoInfoOverlay", "enableVideoRemainingTime", "useEpisodeImagesInNextUpAndResume",
 }
+
+
+JELLYFIN_SERVER_FIELDS = {
+    "general": {
+        "ServerName", "UICulture", "PreferredMetadataLanguage", "MetadataCountryCode",
+        "QuickConnectAvailable", "EnableMetrics", "SortReplaceCharacters",
+        "SortRemoveCharacters", "SortRemoveWords", "MinResumePct", "MaxResumePct",
+        "MinResumeDurationSeconds", "MinAudiobookResume", "MaxAudiobookResume",
+        "InactiveSessionThreshold", "LibraryMonitorDelay", "LibraryUpdateDuration",
+        "CacheSize", "ImageSavingConvention", "MetadataOptions", "SaveMetadataHidden",
+        "RemoteClientBitrateLimit", "EnableFolderView", "EnableGroupingMoviesIntoCollections",
+        "EnableGroupingShowsIntoCollections", "DisplaySpecialsWithinSeasons",
+        "EnableExternalContentInSuggestions", "ImageExtractionTimeoutMs",
+        "EnableSlowResponseWarning", "SlowResponseThresholdMs", "ActivityLogRetentionDays",
+        "LibraryScanFanoutConcurrency", "LibraryMetadataRefreshConcurrency",
+        "AllowClientLogUpload", "DummyChapterDuration", "ChapterImageResolution",
+        "ParallelImageEncodingLimit", "TrickplayOptions",
+    },
+    "encoding": {
+        "EncodingThreadCount", "EnableFallbackFont", "EnableAudioVbr", "DownMixAudioBoost",
+        "DownMixStereoAlgorithm", "MaxMuxingQueueSize", "EnableThrottling", "ThrottleDelaySeconds",
+        "EnableSegmentDeletion", "SegmentKeepSeconds", "HardwareAccelerationType",
+        "VaapiDevice", "QsvDevice", "EnableTonemapping", "EnableVppTonemapping",
+        "EnableVideoToolboxTonemapping", "TonemappingAlgorithm", "TonemappingMode",
+        "TonemappingRange", "TonemappingDesat", "TonemappingPeak", "TonemappingParam",
+        "VppTonemappingBrightness", "VppTonemappingContrast", "H264Crf", "H265Crf",
+        "EncoderPreset", "DeinterlaceDoubleRate", "DeinterlaceMethod",
+        "EnableDecodingColorDepth10Hevc", "EnableDecodingColorDepth10Vp9",
+        "EnableDecodingColorDepth10HevcRext", "EnableDecodingColorDepth12HevcRext",
+        "EnableEnhancedNvdecDecoder", "PreferSystemNativeHwDecoder",
+        "EnableIntelLowPowerH264HwEncoder", "EnableIntelLowPowerHevcHwEncoder",
+        "EnableHardwareEncoding", "AllowHevcEncoding", "AllowAv1Encoding",
+        "EnableSubtitleExtraction", "SubtitleExtractionTimeoutMinutes", "HardwareDecodingCodecs",
+        "AllowOnDemandMetadataBasedKeyframeExtractionForExtensions", "HlsAudioSeekStrategy",
+    },
+    "network": {"AutoDiscovery"},
+}
+JELLYFIN_TASK_TRIGGER_FIELDS = {
+    "Type", "TimeOfDayTicks", "IntervalTicks", "DayOfWeek", "MaxRuntimeTicks",
+}
+
+
+def jellyfin_server_route(section):
+    return "System/Configuration" if section == "general" else f"System/Configuration/{section}"
+
+
+def export_jellyfin_server_settings(request):
+    settings = {
+        section: {name: value for name, value in request(jellyfin_server_route(section)).items()
+                  if name in fields}
+        for section, fields in JELLYFIN_SERVER_FIELDS.items()
+    }
+    settings["tasks"] = {
+        task["Key"]: [{name: value for name, value in trigger.items()
+                       if name in JELLYFIN_TASK_TRIGGER_FIELDS} for trigger in task["Triggers"]]
+        for task in request("ScheduledTasks?isHidden=false")
+        if task.get("Key")
+    }
+    return settings
+
+
+def apply_jellyfin_server_settings(request):
+    path = JELLYFIN_CONFIG_DIR / "server.json"
+    if not path.is_file():
+        return
+    desired = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(desired, dict) or desired.keys() - (JELLYFIN_SERVER_FIELDS.keys() | {"tasks"}):
+        raise RuntimeError("config/jellyfin/server.json contains unsupported sections")
+
+    for section, fields in JELLYFIN_SERVER_FIELDS.items():
+        settings = desired.get(section, {})
+        if not isinstance(settings, dict) or settings.keys() - fields:
+            raise RuntimeError(f"config/jellyfin/server.json contains unsupported {section} settings")
+
+    schedules = desired.get("tasks", {})
+    if not isinstance(schedules, dict) or any(
+        not isinstance(triggers, list) or any(
+            not isinstance(trigger, dict) or "Type" not in trigger
+            or trigger.keys() - JELLYFIN_TASK_TRIGGER_FIELDS for trigger in triggers
+        ) for triggers in schedules.values()
+    ):
+        raise RuntimeError("config/jellyfin/server.json contains unsupported scheduled task triggers")
+
+    for section in JELLYFIN_SERVER_FIELDS:
+        settings = desired.get(section)
+        if settings:
+            route = jellyfin_server_route(section)
+            current = request(route)
+            updated = {**current, **settings}
+            if updated != current:
+                request(route, updated)
+
+    if schedules:
+        for task in request("ScheduledTasks?isHidden=false"):
+            triggers = schedules.get(task.get("Key"))
+            if triggers is not None and task["Triggers"] != triggers:
+                request(f"ScheduledTasks/{task['Id']}/Triggers", triggers)
 
 
 def portable_web_preferences(values):
@@ -328,7 +430,7 @@ def apply_jellyfin_branding(request):
             "SplashscreenEnabled": current["SplashscreenEnabled"],
         }
         updated.update(desired)
-        request(JELLYFIN_BRANDING_ROUTE, updated)
+        request("System/Configuration/Branding", updated)
         print("Jellyfin: branding applied")
 
 
@@ -340,10 +442,18 @@ def jellyfin_session(username, password, *, initialize=False):
                          'DeviceId="media-stack-setup", Version="1.0"'
     }
 
-    def request(route, payload=None, *, method=None):
-        return request_json(f"{base}/{route}", payload, method=method, headers=headers)
+    def request(route, payload=None, *, method=None, timeout=30):
+        return request_json(f"{base}/{route}", payload, method=method, headers=headers, timeout=timeout)
 
-    status = wait_for(lambda: request("System/Info/Public"), "Jellyfin")
+    def read_startup_status():
+        status = request("System/Info/Public")
+        if not isinstance(status, dict) or not status.get("Id") or not isinstance(
+            status.get("StartupWizardCompleted"), bool
+        ):
+            raise OSError("Jellyfin has not published its startup status yet")
+        return status
+
+    status = wait_for(read_startup_status, "Jellyfin")
     fresh = status["StartupWizardCompleted"] is False
     if fresh and not initialize:
         raise RuntimeError("Complete Jellyfin setup before exporting preferences")
@@ -377,6 +487,7 @@ def jellyfin_session(username, password, *, initialize=False):
 def configure_jellyfin(username, password):
     print("Jellyfin: checking API and libraries")
     with jellyfin_session(username, password, initialize=True) as (request, server_id):
+        apply_jellyfin_server_settings(request)
         names = configure_jellyfin_libraries(request)
         apply_jellyfin_branding(request)
         apply_jellyfin_user_preferences(request)
@@ -384,27 +495,57 @@ def configure_jellyfin(username, password):
     return server_id, names
 
 
-def configure_jellyfin_libraries(request):
-    libraries = (
+def jellyfin_libraries():
+    return (
         (os.environ["JELLYFIN_MOVIES_NAME"], "movies", "/library/movies"),
         (os.environ["JELLYFIN_TVSHOWS_NAME"], "tvshows", "/library/tvshows"),
         (os.environ["JELLYFIN_ANIME_NAME"], "tvshows", "/library/anime"),
     )
+
+
+def jellyfin_library_matches(folders, path):
+    return [folder for folder in folders
+            if any(location.rstrip("/") == path for location in folder.get("Locations", []))]
+
+
+def portable_library_options(options):
+    return {key: value for key, value in options.items() if key != "PathInfos"}
+
+
+def configure_jellyfin_libraries(request):
+    libraries = jellyfin_libraries()
+    settings_path = JELLYFIN_CONFIG_DIR / "libraries.json"
+    desired = json.loads(settings_path.read_text(encoding="utf-8-sig")) if settings_path.is_file() else {}
+    if not isinstance(desired, dict) or set(desired) - {path for _, _, path in libraries} or any(
+        not isinstance(options, dict) or "PathInfos" in options for options in desired.values()
+    ):
+        raise RuntimeError("config/jellyfin/libraries.json must contain library options keyed by Compose media path")
     names = [name.casefold() for name, _, _ in libraries]
     if len(set(names)) != len(names):
         raise RuntimeError("Jellyfin library names in .env must be distinct")
     existing = request("Library/VirtualFolders")
     selected_names = set()
     for name, kind, path in libraries:
-        matches = [folder["Name"] for folder in existing
-                   if any(location.rstrip("/") == path for location in folder.get("Locations", []))]
+        options = desired.get(path, {})
+        matches = jellyfin_library_matches(existing, path)
         if matches:
-            selected_names.update(matches)
+            if options:
+                if len(matches) != 1:
+                    raise RuntimeError(f"Multiple Jellyfin libraries use {path}; cannot apply library options")
+                folder = matches[0]
+                current = folder["LibraryOptions"]
+                updated = {**current, **options}
+                if updated != current:
+                    request("Library/VirtualFolders/LibraryOptions", {
+                        "Id": folder["ItemId"], "LibraryOptions": updated,
+                    }, method="POST")
+            selected_names.update(folder["Name"] for folder in matches)
             continue
         if any(folder["Name"].casefold() == name.casefold() for folder in existing):
             raise RuntimeError(f"Jellyfin library {name!r} already exists with another path")
         query = urlencode({"name": name, "collectionType": kind, "paths": path, "refreshLibrary": "true"})
-        request(f"Library/VirtualFolders?{query}", {}, method="POST")
+        payload = {"LibraryOptions": options} if options else {}
+        request(f"Library/VirtualFolders?{query}", payload, method="POST")
         selected_names.add(name)
 
     return selected_names
@@ -419,7 +560,17 @@ def export_jellyfin():
         branding = request(JELLYFIN_BRANDING_ROUTE)
         user = request("Users/Me")["Configuration"]
         display = request(JELLYFIN_DISPLAY_ROUTE)
+        folders = request("Library/VirtualFolders")
+        libraries = {}
+        for _, _, path in jellyfin_libraries():
+            matches = jellyfin_library_matches(folders, path)
+            if len(matches) != 1:
+                raise RuntimeError(f"Expected exactly one Jellyfin library using {path}; found {len(matches)}")
+            libraries[path] = portable_library_options(matches[0]["LibraryOptions"])
+
         snapshot = {
+            "libraries": libraries,
+            "server": export_jellyfin_server_settings(request),
             "branding": {
                 "LoginDisclaimer": branding.get("LoginDisclaimer") or "",
                 "SplashscreenEnabled": branding["SplashscreenEnabled"],
@@ -432,6 +583,36 @@ def export_jellyfin():
             },
         }
     print(json.dumps(snapshot, sort_keys=True))
+
+
+def restore_jellyfin(archive):
+    if not re.fullmatch(r"jellyfin-backup-[0-9]{14}\.zip", archive):
+        raise RuntimeError("Invalid Jellyfin backup archive name")
+
+    password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
+    if not password:
+        raise RuntimeError("Set JELLYFIN_ADMIN_PASSWORD to the current Jellyfin password before restoring")
+
+    with jellyfin_session(os.environ["JELLYFIN_ADMIN_USER"], password) as (request, _):
+        query = urlencode({"path": archive})
+        if not request(f"Backup/Manifest?{query}"):
+            raise RuntimeError("Jellyfin could not read the backup manifest")
+        request("Backup/Restore", {"ArchiveFileName": archive})
+
+
+def backup_jellyfin():
+    password = os.environ["JELLYFIN_ADMIN_PASSWORD"]
+    if not password:
+        raise RuntimeError("Set JELLYFIN_ADMIN_PASSWORD to the current Jellyfin password before creating a backup")
+
+    with jellyfin_session(os.environ["JELLYFIN_ADMIN_USER"], password) as (request, _):
+        manifest = request("Backup/Create", {
+            "Database": True, "Metadata": False, "Subtitles": False, "Trickplay": False,
+        }, timeout=1800)
+        path = manifest.get("Path", "") if isinstance(manifest, dict) else ""
+        if not isinstance(path, str) or not re.fullmatch(r"/config/data/(?:data/)?backups/jellyfin-backup-[0-9]{14}\.zip", path):
+            raise RuntimeError("Jellyfin returned an unexpected backup archive path")
+        print(path)
 
 
 def quality_profile(arr, variable):
@@ -623,10 +804,14 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["export-jellyfin"]:
             export_jellyfin()
+        elif sys.argv[1:] == ["backup-jellyfin"]:
+            backup_jellyfin()
+        elif len(sys.argv) == 3 and sys.argv[1] == "restore-jellyfin":
+            restore_jellyfin(sys.argv[2])
         elif len(sys.argv) == 1:
             main()
         else:
-            raise RuntimeError("Expected no arguments or export-jellyfin")
+            raise RuntimeError("Expected no arguments, export-jellyfin, backup-jellyfin or restore-jellyfin ARCHIVE")
     except HTTPError as error:
         raise SystemExit(f"Setup failed: HTTP {error.code} from {error.url}") from None
     except (RuntimeError, OSError, ValueError, StopIteration) as error:
