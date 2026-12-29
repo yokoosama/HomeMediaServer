@@ -93,5 +93,26 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(self.arr_login.call_count, 3)
 
 
+    def test_enhanced_install_requests_restart_without_waiting_for_plugin_list(self):
+        repository_url = "https://example.com/manifest.json"
+        request = Mock(side_effect=lambda route, **kwargs: {
+            "Plugins": [],
+            "Repositories": [{"Url": repository_url, "Enabled": True}],
+        }.get(route))
+        with patch.object(setup.Path, "is_file", return_value=True), \
+                patch.object(setup.Path, "read_text", side_effect=[
+                    json.dumps({"repositoryUrl": repository_url}),
+                    json.dumps({"main": {"apiKey": "test-key"}}),
+                ]), \
+                patch.object(setup, "request_json", return_value={"serverId": "server"}), \
+                patch.object(setup, "jellyfin_session",
+                             return_value=contextlib.nullcontext((request, "server"))):
+            self.assertEqual(setup.configure_jellyfin_enhanced(), 10)
+
+        self.assertEqual([call.args[0].split("?")[0] for call in request.call_args_list],
+                         ["Plugins", "Repositories", "Packages/Installed/Jellyfin%20Enhanced"])
+        self.assertEqual(request.call_args.kwargs["method"], "POST")
+
+
 if __name__ == "__main__":
     unittest.main()
