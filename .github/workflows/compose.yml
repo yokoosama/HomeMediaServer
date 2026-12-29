@@ -3,6 +3,7 @@ name: CI and Release
 on:
   pull_request:
   push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       version:
@@ -28,6 +29,10 @@ jobs:
         run: dotnet tool restore
       - name: Test Aspire and published Compose
         run: dotnet test AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj
+      - name: Test launcher workflow
+        run: |
+          dotnet build Launcher/HomeMediaServer.Launcher.csproj
+          bash tests/test_launcher.sh "$PWD/Launcher/bin/Debug/net10.0/home-media-server"
       - name: Test setup
         run: python -m unittest discover -s tests -v
 
@@ -39,15 +44,55 @@ jobs:
         shell: powershell
         run: ./tests/test_media_release.ps1
 
+  launcher:
+    name: Launcher (${{ matrix.runtime }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runtime: win-x64, runner: windows-latest, executable: home-media-server.exe }
+          - { runtime: win-arm64, runner: windows-11-arm, executable: home-media-server.exe }
+          - { runtime: linux-x64, runner: ubuntu-latest, executable: home-media-server }
+          - { runtime: linux-arm64, runner: ubuntu-24.04-arm, executable: home-media-server }
+          - { runtime: osx-x64, runner: macos-15-intel, executable: home-media-server }
+          - { runtime: osx-arm64, runner: macos-15, executable: home-media-server }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Publish and smoke-test the self-contained launcher
+        shell: bash
+        env:
+          RUNTIME: ${{ matrix.runtime }}
+          EXECUTABLE: ${{ matrix.executable }}
+        run: |
+          dotnet publish Launcher/HomeMediaServer.Launcher.csproj -c Release -r "$RUNTIME" \
+            --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
+            -p:DebugType=none -o launcher-bundle
+          test -f "launcher-bundle/$EXECUTABLE"
+          "launcher-bundle/$EXECUTABLE" --help
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: launcher-${{ matrix.runtime }}
+          path: launcher-bundle/${{ matrix.executable }}
+          if-no-files-found: error
+
   release:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [verify, updater]
+    needs: [verify, updater, launcher]
     runs-on: ubuntu-latest
     concurrency: home-media-server-release
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: launcher-*
+          path: ${{ runner.temp }}/launchers
       - name: Package and publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,6 +115,20 @@ jobs:
             config dashboard scripts updater | tar -x -C "$package"
           jq -n --arg tag "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
             '{tag: $tag, commit: $commit, repository: $repository}' > "$package/release-version.json"
-          archive="$RUNNER_TEMP/HomeMediaServer-$VERSION.zip"
-          (cd "$package" && zip -q -r "$archive" .)
-          gh release create "$VERSION" "$archive" --target "$GITHUB_SHA" --latest --generate-notes
+          archives=()
+          for runtime in win-x64 win-arm64 linux-x64 linux-arm64 osx-x64 osx-arm64; do
+            binary="$RUNNER_TEMP/launchers/launcher-$runtime/home-media-server"
+            if [[ "$runtime" == win-* ]]; then
+              archive="$RUNNER_TEMP/HomeMediaServer-$VERSION-$runtime.zip"
+              install -m 755 "$binary.exe" "$package/home-media-server.exe"
+              (cd "$package" && zip -q -r "$archive" .)
+              rm "$package/home-media-server.exe"
+            else
+              archive="$RUNNER_TEMP/HomeMediaServer-$VERSION-$runtime.tar.gz"
+              install -m 755 "$binary" "$package/home-media-server"
+              tar -czf "$archive" -C "$package" .
+              rm "$package/home-media-server"
+            fi
+            archives+=("$archive")
+          done
+          gh release create "$VERSION" "${archives[@]}" --target "$GITHUB_SHA" --latest --generate-notes
