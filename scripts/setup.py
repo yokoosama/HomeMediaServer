@@ -259,7 +259,7 @@ def request_json(url, payload=None, *, method=None, headers=None, timeout=30):
 
 
 JELLYFIN_CONFIG_DIR = Path("/desired/jellyfin")
-JELLYFIN_BRANDING_ROUTE = "System/Configuration/Branding"
+JELLYFIN_BRANDING_ROUTE = "Branding/Configuration"
 JELLYFIN_DISPLAY_ROUTE = "DisplayPreferences/usersettings?client=emby"
 JELLYFIN_USER_FIELDS = {
     "AudioLanguagePreference", "PlayDefaultAudioTrack", "SubtitleLanguagePreference",
@@ -429,7 +429,7 @@ def apply_jellyfin_branding(request):
             "SplashscreenEnabled": current["SplashscreenEnabled"],
         }
         updated.update(desired)
-        request(JELLYFIN_BRANDING_ROUTE, updated)
+        request("System/Configuration/Branding", updated)
         print("Jellyfin: branding applied")
 
 
@@ -444,7 +444,15 @@ def jellyfin_session(username, password, *, initialize=False):
     def request(route, payload=None, *, method=None):
         return request_json(f"{base}/{route}", payload, method=method, headers=headers)
 
-    status = wait_for(lambda: request("System/Info/Public"), "Jellyfin")
+    def read_startup_status():
+        status = request("System/Info/Public")
+        if not isinstance(status, dict) or not status.get("Id") or not isinstance(
+            status.get("StartupWizardCompleted"), bool
+        ):
+            raise OSError("Jellyfin has not published its startup status yet")
+        return status
+
+    status = wait_for(read_startup_status, "Jellyfin")
     fresh = status["StartupWizardCompleted"] is False
     if fresh and not initialize:
         raise RuntimeError("Complete Jellyfin setup before exporting preferences")
