@@ -56,7 +56,7 @@ jobs:
           - { runtime: linux-x64, runner: ubuntu-latest, executable: home-media-server }
           - { runtime: linux-arm64, runner: ubuntu-24.04-arm, executable: home-media-server }
           - { runtime: osx-x64, runner: macos-15-intel, executable: home-media-server }
-          - { runtime: osx-arm64, runner: macos-15, executable: home-media-server }
+          - { runtime: osx-arm64, runner: macos-latest, executable: home-media-server }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
