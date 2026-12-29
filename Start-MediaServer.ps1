@@ -114,6 +114,7 @@ try {
         }
     }
 
+    [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot '.media-server-update/public')) | Out-Null
     $coreServices = @($config.services.PSObject.Properties.Name | Where-Object { $_ -notin @('jellyseerr', 'byparr', 'setup') })
     docker compose up -d --wait --wait-timeout 180 @coreServices
     if ($LASTEXITCODE -ne 0) {
@@ -206,6 +207,10 @@ try {
         [IO.File]::WriteAllText($envPath, $updated, $utf8)
         $config = docker compose config --format json | ConvertFrom-Json
         if ($LASTEXITCODE -ne 0) { throw 'Could not read Compose configuration.' }
+    }
+
+    if (-not $FromUpdater) {
+        & (Join-Path $PSScriptRoot 'scripts/Write-DeployedVersion.ps1')
     }
 
     $dashboardPort = $config.services.dashboard.ports[0].published

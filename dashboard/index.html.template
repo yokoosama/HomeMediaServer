@@ -7,7 +7,8 @@
   <style>
     :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101520; color: #eef4ff; }
     main { max-width: 62rem; margin: auto; padding: 3rem 1.25rem; }
-    h1 { font-size: clamp(2rem, 6vw, 3.5rem); margin: 0 0 1.5rem; }
+    h1 { font-size: clamp(2rem, 6vw, 3.5rem); margin: 0; }
+    #version { color: #bbcae0; margin: .55rem 0 1.5rem; }
     nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .85rem; }
     a { display: grid; gap: .4rem; padding: 1.15rem; background: #1b2537; border: 1px solid #35445c; border-radius: .8rem; color: inherit; text-decoration: none; }
     a:hover, a:focus-visible { background: #283750; outline: 2px solid #80d8ea; }
@@ -24,6 +25,7 @@
 <body>
   <main>
     <h1>Медиасервер</h1>
+    <p id="version">Версия пока неизвестна</p>
     <nav aria-label="Сервисы">
       <a data-port="${JELLYFIN_PORT}"><strong>Jellyfin</strong><span>Смотреть медиатеку</span></a>
       <a data-port="${SEERR_PORT}"><strong>Seerr</strong><span>Запросить фильм или сериал</span></a>
@@ -47,6 +49,26 @@
       url.port = link.dataset.port;
       link.href = url.href;
     }
+
+    const versionLabel = document.querySelector('#version');
+    async function refreshVersion() {
+      try {
+        const response = await fetch('/api/version', { cache: 'no-store' });
+        if (!response.ok) return;
+        const { commit, tag, modified } = await response.json();
+        if (!commit) {
+          versionLabel.textContent = 'Установка без Git';
+          return;
+        }
+        const label = tag ? tag + ' (' + commit.slice(0, 7) + ')' : commit.slice(0, 7);
+        versionLabel.textContent = 'Версия ' + label + (modified ? ' · есть локальные изменения' : '');
+        versionLabel.title = commit;
+      } catch {
+        // Keep the last version visible during a dashboard restart.
+      }
+    }
+    refreshVersion();
+    setInterval(refreshVersion, 10000);
 
     {
       const updater = document.querySelector('#updater');

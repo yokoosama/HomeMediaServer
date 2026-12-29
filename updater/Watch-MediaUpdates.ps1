@@ -66,6 +66,7 @@ function Deploy-MediaUpdate {
             Invoke-UpdateCommand 'docker' @('compose', 'up', '-d', '--no-deps', '--force-recreate', 'dashboard', 'updater')
             [IO.File]::WriteAllText($deployedFile, $revision, $utf8)
         }
+        & (Join-Path $root 'scripts/Write-DeployedVersion.ps1')
         return $revision.Substring(0, 7)
     }
     finally {
@@ -83,6 +84,16 @@ try {
     catch [IO.IOException] {
         if (($_.Exception.GetBaseException().HResult -band 0xffff) -ne 32) { throw }
         return
+    }
+
+    # The previous worker can deploy this change before reloading its own script.
+    $versionPath = Join-Path $queue 'public/version.json'
+    $deployedFile = Join-Path $queue 'deployed-revision'
+    if (-not [IO.File]::Exists($versionPath) -and [IO.File]::Exists($deployedFile)) {
+        $current = git rev-parse HEAD
+        if ($LASTEXITCODE -eq 0 -and $current -eq [IO.File]::ReadAllText($deployedFile)) {
+            & (Join-Path $root 'scripts/Write-DeployedVersion.ps1')
+        }
     }
 
     $state = 'idle'
