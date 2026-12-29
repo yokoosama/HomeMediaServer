@@ -299,7 +299,8 @@ def configure_seerr(apps, jellyfin=None, username=None, password=None):
 
     settings = json.loads(settings_file.read_text())
     if fresh and not settings["jellyfin"]["ip"]:
-        login = {"hostname": "jellyfin", "port": 8096, "useSsl": False,
+        # Seerr 3.5.2 interpolates urlBase directly when building the Jellyfin URL.
+        login = {"hostname": "jellyfin", "port": 8096, "useSsl": False, "urlBase": "",
                  "username": username, "password": password, "serverType": 2}
         if os.environ["SEERR_ADMIN_EMAIL"]:
             login["email"] = os.environ["SEERR_ADMIN_EMAIL"]
