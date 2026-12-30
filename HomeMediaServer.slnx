@@ -1,0 +1,28 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/AppHost/">
+    <Project Path="src/AppHost/HomeMediaServer.AppHost.csproj" />
+  </Folder>
+  <Folder Name="/src/Server/">
+    <Project Path="src/Server/HomeMediaServer.Server.csproj" />
+  </Folder>
+  <Folder Name="/src/Setup/">
+    <Project Path="src/Setup/HomeMediaServer.Setup.csproj" />
+  </Folder>
+  <Folder Name="/src/Updater/">
+    <Project Path="src/Updater/HomeMediaServer.Updater.csproj" />
+  </Folder>
+  <Folder Name="/tests/" />
+  <Folder Name="/tests/AppHost.Tests/">
+    <Project Path="tests/AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Server.Tests/">
+    <Project Path="tests/Server.Tests/HomeMediaServer.Server.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Setup.Tests/">
+    <Project Path="tests/Setup.Tests/HomeMediaServer.Setup.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Updater.Tests/">
+    <Project Path="tests/Updater.Tests/HomeMediaServer.Updater.Tests.csproj" />
+  </Folder>
+</Solution>

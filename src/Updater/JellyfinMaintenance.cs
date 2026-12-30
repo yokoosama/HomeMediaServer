@@ -13,7 +13,7 @@ internal sealed partial class JellyfinMaintenance(string root, DockerCli docker,
     {
         RequireExistingInstallation();
         var document = await docker.CaptureRequiredComposeAsync("Could not export Jellyfin preferences.",
-            "run", "--rm", "--no-deps", "-T", "setup", "python", "/setup.py", "export-jellyfin");
+            "run", "--rm", "--no-deps", "-T", "setup", "export-jellyfin");
         var snapshot = JsonNode.Parse(document)!.AsObject();
         var output = Path.Combine(root, "config", "jellyfin");
         Directory.CreateDirectory(output);
@@ -32,7 +32,7 @@ internal sealed partial class JellyfinMaintenance(string root, DockerCli docker,
         var output = Path.Combine(root, ".jellyfin-backups");
         Directory.CreateDirectory(output);
         var result = await docker.CaptureRequiredComposeAsync("Could not create Jellyfin backup.",
-            "run", "--rm", "--no-deps", "-T", "setup", "python", "/setup.py", "backup-jellyfin");
+            "run", "--rm", "--no-deps", "-T", "setup", "backup-jellyfin");
         var containerPath = result.Trim();
         if (!ContainerArchivePath().IsMatch(containerPath))
         {
@@ -92,7 +92,7 @@ internal sealed partial class JellyfinMaintenance(string root, DockerCli docker,
 
         var requestedAt = DateTimeOffset.UtcNow.ToString("O");
         await docker.RequireComposeAsync("Jellyfin did not accept the restore request.",
-            "run", "--rm", "--no-deps", "-T", "setup", "python", "/setup.py", "restore-jellyfin", archive);
+            "run", "--rm", "--no-deps", "-T", "setup", "restore-jellyfin", archive);
         var deadline = DateTime.UtcNow.AddMinutes(15);
         do
         {

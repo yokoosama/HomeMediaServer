@@ -10,7 +10,6 @@ const string lan = "${LAN_BIND_IP:-127.0.0.1}";
 const string jellyfinLan = "${JELLYFIN_BIND_IP:-" + lan + "}";
 const string media = "${MEDIA_ROOT:-./media}";
 const string timezone = "${TZ:-Europe/Ljubljana}";
-const string python = "python:3.13-alpine";
 
 Add("dashboard", "nginx:stable-alpine", service =>
 {
@@ -32,37 +31,31 @@ Add("dashboard", "nginx:stable-alpine", service =>
     ];
 });
 
-Add("updater", python, service =>
+AddBuilt("updater", "Server", service =>
 {
     service.Environment["UPDATER_PASSWORD"] = Variable("UPDATER_PASSWORD");
     service.Volumes =
     [
-        Bind("./updater/request_server.py", "/request_server.py", readOnly: true),
         Bind("./.media-server-update", "/queue")
     ];
-    service.Command = ["python", "-u", "/request_server.py"];
+    service.Environment["DOTNET_EnableDiagnostics"] = "0";
     service.ReadOnly = true;
     service.SecurityOpt = ["no-new-privileges:true"];
     service.CapDrop = ["ALL"];
     service.CapAdd = ["DAC_OVERRIDE"];
 });
 
-builder.AddDockerfile("release-worker", "../Worker")
-    .PublishAsDockerComposeService((_, service) =>
-    {
-        service.Image = null;
-        service.Build = new Build { Context = "./Worker" };
-        service.Networks.Clear();
-        service.Restart = "unless-stopped";
-        service.CapDrop = ["ALL"];
-        service.CapAdd = ["DAC_OVERRIDE"];
-        service.SecurityOpt = ["no-new-privileges:true"];
-        service.Volumes =
-        [
-            Bind(".", "/installation"),
-            Bind(Variable("DOCKER_SOCKET", "/var/run/docker.sock"), "/var/run/docker.sock")
-        ];
-    });
+AddBuilt("release-worker", "Updater", service =>
+{
+    service.CapDrop = ["ALL"];
+    service.CapAdd = ["DAC_OVERRIDE"];
+    service.SecurityOpt = ["no-new-privileges:true"];
+    service.Volumes =
+    [
+        Bind(".", "/installation"),
+        Bind(Variable("DOCKER_SOCKET", "/var/run/docker.sock"), "/var/run/docker.sock")
+    ];
+});
 
 Add("flaresolverr", "ghcr.io/flaresolverr/flaresolverr:v3.5.2", service =>
 {
@@ -121,7 +114,7 @@ Add("jellyfin", "jellyfin/jellyfin:12.4", service =>
     service.Ports = [Port(jellyfinLan, "JELLYFIN_PORT", 8096, 8096), jellyfinLan + ":7359:7359/udp", jellyfinLan + ":8920:8920"];
 });
 
-Add("setup", python, service =>
+AddBuilt("setup", "Setup", service =>
 {
     service.Restart = null;
     service.Profiles = ["setup"];
@@ -160,14 +153,12 @@ Add("setup", python, service =>
 
     service.Volumes =
     [
-        Bind("./scripts/setup.py", "/setup.py", readOnly: true),
         Bind("./config/jellyfin", "/desired/jellyfin", readOnly: true),
         Named("radarr", "/configs/radarr", readOnly: true),
         Named("sonarr", "/configs/sonarr", readOnly: true),
         Named("prowlarr", "/configs/prowlarr", readOnly: true),
         Named("jellyseerr", "/configs/seerr", readOnly: true)
     ];
-    service.Command = ["python", "-u", "/setup.py"];
 });
 
 compose.ConfigureComposeFile(file =>
@@ -201,6 +192,19 @@ void Add(string name, string image, Action<Service> configure)
     builder.AddContainer(name, image[..tag], image[(tag + 1)..])
         .PublishAsDockerComposeService((_, service) =>
         {
+            service.Networks.Clear();
+            service.Restart = "unless-stopped";
+            configure(service);
+        });
+}
+
+void AddBuilt(string name, string project, Action<Service> configure)
+{
+    builder.AddDockerfile(name, "../" + project)
+        .PublishAsDockerComposeService((_, service) =>
+        {
+            service.Image = null;
+            service.Build = new Build { Context = "./src/" + project };
             service.Networks.Clear();
             service.Restart = "unless-stopped";
             configure(service);

@@ -1,0 +1,131 @@
+using System.Text.Json;
+using HomeMediaServer.Setup;
+
+static string Env(string key) => Environment.GetEnvironmentVariable(key) ?? "";
+
+using var http = MediaApi.NewClient();
+var api = new MediaApi(http);
+const string configs = "/configs";
+const string desired = "/desired/jellyfin";
+var jellyfin = new Jellyfin(api, Env, desired);
+var seerr = new Seerr(api, Env, configs, desired);
+try
+{
+    switch (args)
+    {
+        case []:
+            Configure();
+            break;
+        case ["export-jellyfin"]:
+            Console.WriteLine(jellyfin.Export().ToJsonString());
+            break;
+        case ["backup-jellyfin"]:
+            Console.WriteLine(jellyfin.Backup());
+            break;
+        case ["restore-jellyfin", var archive]:
+            jellyfin.Restore(archive);
+            break;
+        case ["setup-jellyfin-enhanced"]:
+            return seerr.ConfigureEnhanced(jellyfin, install: true);
+        case ["configure-jellyfin-enhanced"]:
+            return seerr.ConfigureEnhanced(jellyfin, install: false);
+        case ["--help"]:
+            Console.WriteLine("Setup commands: export-jellyfin, backup-jellyfin, restore-jellyfin ARCHIVE, setup-jellyfin-enhanced, configure-jellyfin-enhanced.");
+            break;
+        default:
+            throw new InvalidOperationException("Invalid setup command. Run with --help for the available commands.");
+    }
+    return 0;
+}
+catch (Exception error) when (SetupWorkflow.ExpectedFailure(error))
+{
+    Console.Error.WriteLine($"Setup failed: {error.Message}");
+    return 1;
+}
+
+void Configure()
+{
+    var password = Env("QBITTORRENT_PASSWORD");
+    var jellyfinPassword = Env("JELLYFIN_ADMIN_PASSWORD");
+    var trackerUser = Env("RUTRACKER_USERNAME").Trim();
+    var trackerPassword = Env("RUTRACKER_PASSWORD");
+    var arrUser = Env("ARR_ADMIN_USERNAME") is { Length: > 0 } user ? user : Env("JELLYFIN_ADMIN_USER");
+    var arrPassword = Env("ARR_ADMIN_PASSWORD") is { Length: > 0 } ownPassword ? ownPassword : jellyfinPassword;
+    Arr Open(string name, int port, string version) => MediaApi.WaitFor(() => new Arr(api, configs, name, port, version), name);
+    Arr? prowlarr = null;
+    if (password.Length != 0)
+    {
+        QBittorrent.Configure(Env("QBITTORRENT_USER"), password, Env("QBITTORRENT_INITIAL_PASSWORD"));
+        prowlarr = Open("prowlarr", 9696, "v1");
+    }
+
+    var apps = new List<Arr>();
+    (string Name, int Port, string[] Folders, string Category)[] services =
+    [
+        ("radarr", 7878, ["movies"], "moviecategory"),
+        ("sonarr", 8989, ["tvshows", "anime"], "tvcategory")
+    ];
+    foreach (var (name, port, folders, category) in services)
+    {
+        var arr = Open(name, port, "v3");
+        foreach (var folder in folders)
+            arr.AddRoot($"/data/{folder}");
+        if (prowlarr is not null)
+        {
+            var fields = Json.Object(new { host = "qbittorrent", port = 5080, username = Env("QBITTORRENT_USER"), password });
+            fields[category] = name;
+            arr.AddIntegration("downloadclient", "QBittorrent", "qBittorrent", fields,
+                Json.Object(new { enable = true, removeCompletedDownloads = true }));
+            arr.EnableCompletedTorrentCleanup();
+            prowlarr.AddIntegration("applications", name, char.ToUpperInvariant(name[0]) + name[1..],
+                Json.Object(new { prowlarrurl = prowlarr.Url, baseurl = arr.Url, apikey = arr.Key }),
+                Json.Object(new { syncLevel = "fullSync" }));
+        }
+        apps.Add(arr);
+    }
+    SetupWorkflow.ConfigureConnections(
+        () => jellyfinPassword.Length != 0 ? jellyfin.Configure() : null,
+        server => seerr.Configure(apps, server));
+    if (trackerUser.Length != 0 && trackerPassword.Length != 0)
+    {
+        try
+        {
+            prowlarr ??= Open("prowlarr", 9696, "v1");
+            prowlarr.ConfigureRuTracker(trackerUser, trackerPassword);
+        }
+        catch (Exception error) when (SetupWorkflow.ExpectedFailure(error))
+        {
+            Console.WriteLine($"RuTracker setup skipped: {error.Message}");
+        }
+    }
+    else if (trackerUser.Length != 0 || trackerPassword.Length != 0)
+        Console.WriteLine("RuTracker setup skipped: set both RUTRACKER_USERNAME and RUTRACKER_PASSWORD in .env.");
+
+    if (arrPassword.Length != 0)
+    {
+        prowlarr ??= Open("prowlarr", 9696, "v1");
+        foreach (var arr in apps.Append(prowlarr))
+            arr.ConfigureLogin(arrUser, arrPassword);
+    }
+}
+
+namespace HomeMediaServer.Setup
+{
+    internal static class SetupWorkflow
+    {
+        internal static bool ExpectedFailure(Exception error) => error is IOException or HttpRequestException or
+            TimeoutException or InvalidOperationException or JsonException or ArgumentException or
+            System.Xml.XmlException;
+
+        internal static void ConfigureConnections(Func<(string Id, HashSet<string> Names)?> configureJellyfin,
+            Action<(string Id, HashSet<string> Names)?> configureSeerr)
+        {
+            var jellyfin = configureJellyfin();
+            try { configureSeerr(jellyfin); }
+            catch (Exception error) when (ExpectedFailure(error))
+            {
+                Console.WriteLine($"Seerr setup failed: {error.Message}. Continuing without Seerr. Check 'docker compose logs --tail 60 jellyseerr'.");
+            }
+        }
+    }
+}

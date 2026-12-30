@@ -29,8 +29,8 @@ internal static partial class ReleaseArchive
             ExtractEntry(entry.FullName, contents, entry.Length, directory);
         }
 
-        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", "Worker/Dockerfile",
-            "dashboard/index.html.template", "dashboard/default.conf", "scripts/setup.py", "updater/request_server.py"];
+        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", "src/Updater/Dockerfile", "src/Setup/Dockerfile", "src/Server/Dockerfile",
+            "dashboard/index.html.template", "dashboard/default.conf"];
         if (required.Any(path => !File.Exists(Path.Combine(staging, path))))
         {
             throw new InvalidOperationException("The release archive is missing required installation files.");
@@ -55,7 +55,7 @@ internal static partial class ReleaseArchive
                 {
                     return;
                 }
-                if (path is not ("config" or "media" or "media/movies" or "media/anime" or "media/tvshows" or "media/torrents") && !IsManagedPath(path + "/entry"))
+                if (path is not ("src" or "config" or "media" or "media/movies" or "media/anime" or "media/tvshows" or "media/torrents") && !IsManagedPath(path + "/entry"))
                 {
                     throw new InvalidOperationException("Release archive contains an unexpected directory.");
                 }
@@ -98,6 +98,7 @@ internal static partial class ReleaseArchive
         }
         return path is ".env.example" or ".gitignore" or "LICENSE" or "README.md" or "docker-compose.yml" or
             "release-version.json" or ReleaseTransaction.Inventory or "compose.updater.yml" ||
+            path.StartsWith("src/", StringComparison.Ordinal) ||
             path.StartsWith("Worker/", StringComparison.Ordinal) ||
             path.StartsWith("dashboard/", StringComparison.Ordinal) ||
             path.StartsWith("scripts/", StringComparison.Ordinal) ||

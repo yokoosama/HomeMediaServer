@@ -85,7 +85,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
 
 public sealed class PublishedCompose : IAsyncLifetime
 {
-    private static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../.."));
+    private static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
     private readonly DirectoryInfo output = Directory.CreateTempSubdirectory("home-media-compose-");
 
     internal static string CheckedInFile => Path.Combine(Root, "docker-compose.yml");
