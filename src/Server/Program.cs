@@ -1,0 +1,141 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.WebHost.UseUrls("http://0.0.0.0:8090");
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 4096);
+var app = builder.Build();
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    await next();
+});
+var queue = Environment.GetEnvironmentVariable("MEDIA_QUEUE") ?? "/queue";
+var password = QueueProtocol.LoadPassword(queue, Environment.GetEnvironmentVariable("UPDATER_PASSWORD"));
+var requestFile = Path.Combine(queue, "request");
+
+app.MapGet("/api/update", () => Results.Json(Status()));
+app.MapPost("/api/update", async (HttpRequest request) =>
+{
+    JsonObject body;
+    try
+    {
+        if (!request.HasJsonContentType() || request.ContentLength is not (>= 1 and <= 4096))
+            return Error(400, "Не удалось прочитать запрос.");
+        body = (await JsonNode.ParseAsync(request.Body))!.AsObject();
+        var action = body["action"]?.GetValue<string>() ?? "update";
+        if (action is not ("update" or "export" or "backup" or "list-backups" or "restore"))
+            return Error(400, "Не удалось прочитать запрос.");
+        var supplied = body["password"]?.GetValue<string>();
+        if (supplied is null)
+            return Error(400, "Не удалось прочитать запрос.");
+        if (!QueueProtocol.Authenticate(password, supplied))
+            return Error(403, "Неверный пароль обновления.");
+
+        var status = Status(includeBackups: true);
+        var backups = status["backups"]?.AsArray() ?? [];
+        status.Remove("backups");
+        if ((string?)status["state"] == "offline")
+            return Results.Json(status, statusCode: 503);
+
+        var capability = action == "list-backups" ? "restore" : action;
+        var actions = status["actions"]?.AsArray() ?? new JsonArray("update");
+        if (!actions.Any(value => (string?)value == capability))
+            return Error(503, "Эта операция недоступна на сервере.");
+        if (action == "list-backups")
+            return Results.Json(new { backups });
+
+        var queued = action;
+        if (action == "restore")
+        {
+            var archive = body["archive"]?.GetValue<string>();
+            if (!QueueProtocol.ValidArchive(archive))
+                return Error(400, "Выбери ZIP из списка резервных копий.");
+            if (!backups.Any(value => (string?)value == archive))
+                return Error(404, "Архив не найден. Обнови список резервных копий.");
+            queued = JsonSerializer.Serialize(new { action, archive }) + "\n";
+        }
+
+        try
+        {
+            await using var file = new FileStream(requestFile, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+            await file.WriteAsync(Encoding.UTF8.GetBytes(queued));
+        }
+        catch (IOException) when (File.Exists(requestFile))
+        {
+            return Results.Json(new { state = "running", message = "На сервере уже выполняется задача." }, statusCode: 409);
+        }
+        return Results.Json(new { state = "queued", message = "Запрос передан обновлятору." }, statusCode: 202);
+    }
+    catch (Exception error) when (error is JsonException or InvalidOperationException or NullReferenceException or BadHttpRequestException)
+    {
+        return Error(400, "Не удалось прочитать запрос.");
+    }
+});
+
+app.Run();
+
+JsonObject Status(bool includeBackups = false) => QueueProtocol.Status(queue, DateTimeOffset.UtcNow, includeBackups);
+static IResult Error(int status, string message) => Results.Json(new { message }, statusCode: status);
+
+internal static partial class QueueProtocol
+{
+    internal static string LoadPassword(string queue, string? configured)
+    {
+        if (!string.IsNullOrEmpty(configured))
+            return configured;
+        Directory.CreateDirectory(queue);
+        var path = Path.Combine(queue, "updater-password");
+        if (File.Exists(path) && File.ReadAllText(path).Trim() is { Length: > 0 } existing)
+            return existing;
+
+        var password = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
+        var staging = path + "." + Guid.NewGuid().ToString("N");
+        try
+        {
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+            if (!OperatingSystem.IsWindows())
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            using (var file = new FileStream(staging, options))
+            using (var writer = new StreamWriter(file))
+                writer.WriteLine(password);
+            File.Move(staging, path, overwrite: true);
+        }
+        finally { File.Delete(staging); }
+        return password;
+    }
+
+    internal static bool Authenticate(string expected, string supplied) =>
+        CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(supplied));
+
+    internal static JsonObject Status(string queue, DateTimeOffset now, bool includeBackups)
+    {
+        try
+        {
+            var status = JsonNode.Parse(File.ReadAllText(Path.Combine(queue, "status.json")))!.AsObject();
+            if (!includeBackups)
+                status.Remove("backups");
+            if (File.Exists(Path.Combine(queue, "request")))
+            {
+                if ((string?)status["state"] != "running")
+                {
+                    status["state"] = "queued";
+                    status["message"] = "Запрос передан обновлятору.";
+                }
+                return status;
+            }
+            if (now.ToUnixTimeSeconds() - (status["heartbeat"]?.GetValue<long>() ?? 0) <= 25)
+                return status;
+        }
+        catch (Exception error) when (error is IOException or JsonException or InvalidOperationException or NullReferenceException) { }
+        return new JsonObject { ["state"] = "offline", ["message"] = "Обновлятор недоступен. Проверь контейнер release-worker." };
+    }
+
+    internal static bool ValidArchive(string? value) => value is not null && ArchiveName().IsMatch(value);
+
+    [GeneratedRegex(@"\Ajellyfin-backup-[0-9]{14}[.]zip\z")]
+    private static partial Regex ArchiveName();
+}

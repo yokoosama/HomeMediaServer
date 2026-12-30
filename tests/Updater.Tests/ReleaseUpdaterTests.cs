@@ -26,9 +26,9 @@ public sealed class ReleaseUpdaterTests : IDisposable
             Assert.Equal(root, path);
             Assert.Equal(NewTag, ReleaseIdentity.Read(root)!.Tag);
             Assert.Equal("new compose", Read("docker-compose.yml"));
-            Assert.Equal("new worker definition", Read("Worker/Dockerfile"));
+            Assert.Equal("new worker definition", Read("src/Updater/Dockerfile"));
             Assert.Equal("new dashboard", Read("dashboard/index.html.template"));
-            Assert.Equal("new API", Read("updater/request_server.py"));
+            Assert.Equal("new API", Read("src/Server/Dockerfile"));
             Assert.False(File.Exists(Path.Combine(root, "scripts/obsolete.py")));
             Assert.Contains(OldTag, Read(".media-server-update/public/version.json"));
             return Task.CompletedTask;
@@ -55,9 +55,9 @@ public sealed class ReleaseUpdaterTests : IDisposable
 
         Assert.Equal(OldTag, ReleaseIdentity.Read(root)!.Tag);
         Assert.Equal("old compose", Read("docker-compose.yml"));
-        Assert.Equal("old worker definition", Read("Worker/Dockerfile"));
+        Assert.Equal("old worker definition", Read("src/Updater/Dockerfile"));
         Assert.Equal("old file", Read("scripts/obsolete.py"));
-        Assert.False(File.Exists(Path.Combine(root, "updater/request_server.py")));
+        Assert.False(File.Exists(Path.Combine(root, "src/Server/Dockerfile")));
         Assert.Contains(OldTag, Read(".media-server-update/public/version.json"));
         Assert.Equal("LOCAL_SECRET=keep", Read(".env"));
     }
@@ -145,7 +145,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
     {
         Write(".env", "LOCAL_SECRET=keep");
         Write("docker-compose.yml", "old compose");
-        Write("Worker/Dockerfile", "old worker definition");
+        Write("src/Updater/Dockerfile", "old worker definition");
         Write("release-version.json", Identity(OldTag));
         Write("release-files.json", "[\"scripts/obsolete.py\"]");
         Write("scripts/obsolete.py", "old file");
@@ -160,15 +160,15 @@ public sealed class ReleaseUpdaterTests : IDisposable
     {
         [".env.example"] = "example configuration",
         ["docker-compose.yml"] = "new compose",
-        ["Worker/Dockerfile"] = "new worker definition",
+        ["src/Updater/Dockerfile"] = "new worker definition",
         ["release-version.json"] = Identity(NewTag),
         [".media-server-update/public/version.json"] = Identity(NewTag),
         ["release-files.json"] = "[]",
         ["dashboard/index.html.template"] = "new dashboard",
         ["dashboard/default.conf"] = "new nginx config",
         ["config/jellyfin/user.json"] = "bundled preferences",
-        ["scripts/setup.py"] = "new setup",
-        ["updater/request_server.py"] = "new API"
+        ["src/Setup/Dockerfile"] = "new setup",
+        ["src/Server/Dockerfile"] = "new API"
     };
 
     private static string Identity(string tag) => JsonSerializer.Serialize(new ReleaseIdentity(Repository, tag, SampleCommit));

@@ -23,7 +23,7 @@ public sealed class AppHostTests
         Assert.Equal(expected, containers.Select(resource => resource.Name));
         Assert.All(containers, resource =>
         {
-            if (resource.Name == "release-worker")
+            if (resource.Name is "release-worker" or "updater" or "setup")
             {
                 Assert.Single(resource.Annotations.OfType<DockerfileBuildAnnotation>());
                 return;

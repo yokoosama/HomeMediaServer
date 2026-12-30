@@ -16,6 +16,8 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         {
             throw new InvalidOperationException("The release has no core services.");
         }
+        await model.Docker.RequireComposeAsync("Could not build the release services.",
+            "--profile", "setup", "build", "updater", "setup");
         await model.Docker.RequireComposeAsync("Could not start the new release.",
             ["up", "-d", "--wait", "--wait-timeout", "180", "--pull", "always", .. core]);
 
@@ -50,7 +52,7 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         await model.Docker.RequireComposeAsync("Could not configure the release.", [.. args]);
         if (!string.IsNullOrEmpty(setup["JELLYFIN_ADMIN_PASSWORD"]?.GetValue<string>()))
         {
-            string[] command = ["run", "--rm", "--no-deps", "-T", "setup", "python", "-u", "/setup.py"];
+            string[] command = ["run", "--rm", "--no-deps", "-T", "setup"];
             var enhanced = await model.Docker.ComposeAsync([.. command, "setup-jellyfin-enhanced"]);
             if (enhanced.ExitCode == 10 && (await model.Docker.ComposeAsync("restart", "jellyfin")).ExitCode == 0)
             {
@@ -84,6 +86,14 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         foreach (var (service, spec) in config["services"]!.AsObject())
         {
             token.ThrowIfCancellationRequested();
+            if (spec?["build"] is JsonObject build && build["context"]?.GetValue<string>() is { } context)
+            {
+                if (!context.StartsWith("./src/", StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException($"Unexpected build context for {service}.");
+                }
+                build["context"] = HostPath("/installation", context);
+            }
             if (spec?["volumes"] is not JsonArray volumes)
             {
                 continue;

@@ -2,7 +2,6 @@ config/sanitarr-config.toml
 
 .env
 .idea/
-__pycache__/
 
 /media/
 /.media-server-start.lock
@@ -10,13 +9,6 @@ __pycache__/
 /.media-server-release/
 /.jellyfin-backups/
 
-/AppHost/bin/
-/AppHost/obj/
-/AppHost.Tests/bin/
-/AppHost.Tests/obj/
+bin/
+obj/
 /aspire-output/
-
-/Worker/bin/
-/Worker/obj/
-/Updater.Tests/bin/
-/Updater.Tests/obj/

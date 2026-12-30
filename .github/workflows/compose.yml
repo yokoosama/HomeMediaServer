@@ -17,20 +17,16 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - name: Install Aspire CLI
         run: dotnet tool restore
-      - name: Test Aspire and published Compose
-        run: dotnet test AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj
-      - name: Test archive updater
-        run: dotnet test Updater.Tests/HomeMediaServer.Updater.Tests.csproj
-      - name: Smoke-test updater image
+      - name: Test solution
+        run: dotnet test HomeMediaServer.slnx
+      - name: Smoke-test Compose services
         run: |
-          docker build --tag home-media-updater:ci Worker
-          docker run --rm --network none home-media-updater:ci --help
+          docker build --tag home-media-updater:ci src/Updater
+          docker build --tag home-media-server:ci src/Server
+          docker build --tag home-media-setup:ci src/Setup
+          docker run --rm --network none home-media-setup:ci --help
           docker run --rm --network none --entrypoint docker home-media-updater:ci compose version
-          bash tests/test_updater_startup.sh home-media-updater:ci
-      - name: Test setup
-        run: python -m unittest discover -s tests -v
+          docker run --rm --network none --entrypoint docker home-media-updater:ci buildx version
+          bash tests/test_updater_startup.sh home-media-updater:ci home-media-server:ci
