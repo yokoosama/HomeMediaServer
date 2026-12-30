@@ -44,13 +44,11 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
             Assert.Equal("media-stack_" + volume, model["volumes"]![volume]!["name"]!.GetValue<string>());
         }
 
-        // Setup and the optional services must be absent when Compose starts its default profile.
         var defaults = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);
-        foreach (var service in new[] { "byparr", "setup" })
-        {
-            Assert.Null(defaults["services"]![service]);
-            Assert.Equal(service, Assert.Single(model["services"]![service]!["profiles"]!.AsArray())!.GetValue<string>());
-        }
+        var byparr = Assert.IsType<JsonObject>(defaults["services"]!["byparr"]);
+        Assert.Null(byparr["profiles"]);
+        Assert.Null(defaults["services"]!["setup"]);
+        Assert.Equal("setup", Assert.Single(model["services"]!["setup"]!["profiles"]!.AsArray())!.GetValue<string>());
     }
 
     [Fact]

@@ -22,22 +22,10 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         // Bind-mounted individual files may still refer to the old inode after an atomic replacement.
         await model.Docker.RequireComposeAsync("Could not reload the dashboard and request API.",
             "up", "-d", "--no-deps", "--force-recreate", "dashboard", "updater");
-        var optional = new List<string> { "jellyseerr" };
-        if (services.ContainsKey("byparr"))
+        if (services.ContainsKey("jellyseerr") &&
+            (await model.Docker.ComposeAsync("up", "-d", "--no-deps", "jellyseerr")).ExitCode != 0)
         {
-            var running = await model.Docker.CaptureRequiredComposeAsync("Could not check the Byparr profile.",
-                "--profile", "byparr", "ps", "--status", "running", "-q", "byparr");
-            if (!string.IsNullOrWhiteSpace(running))
-            {
-                optional.Add("byparr");
-            }
-        }
-        foreach (var service in optional)
-        {
-            if (services.ContainsKey(service) && (await model.Docker.ComposeAsync("up", "-d", "--no-deps", service)).ExitCode != 0)
-            {
-                Console.Error.WriteLine($"Optional service {service} could not start.");
-            }
+            Console.Error.WriteLine("Optional service jellyseerr could not start.");
         }
 
         var setup = services["setup"]?["environment"];

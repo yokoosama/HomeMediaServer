@@ -58,7 +58,7 @@ docker compose -f compose.updater.yml --profile updater down
 
 ## Если нужны запросы и загрузки через Seerr
 
-Чтобы смотреть свои файлы в Jellyfin, достаточно быстрого запуска. Для автоматического поиска через RuTracker запусти `docker compose up -d byparr`, добавь в `.env` данные своего аккаунта и выполни `docker compose run --rm --no-deps -T setup`:
+Чтобы смотреть свои файлы в Jellyfin, достаточно быстрого запуска. Для автоматического поиска через RuTracker добавь в `.env` данные своего аккаунта и выполни `docker compose run --rm --no-deps -T setup`:
 
 ```dotenv
 RUTRACKER_USERNAME=
@@ -165,7 +165,7 @@ PUBLIC_HOST=192.168.1.50
 
 Начни с кнопки **Test** у нужного индексатора в Prowlarr. Если тест проходит, менять прокси смысла нет. Если FlareSolverr стабильно падает на конкретном индексаторе с ошибкой Cloudflare, есть смысл отдельно проверить **Byparr** на том же индексаторе. Он поддерживает интерфейс, который Prowlarr использует для FlareSolverr. Результат зависит от индексатора, поэтому решай по результатам теста и реального поиска. [Релизы Byparr](https://github.com/ThePhaseless/Byparr/releases) · [Настройки прокси Prowlarr](https://wiki.servarr.com/prowlarr/settings#indexer-proxies)
 
-FlareSolverr запускается вместе со стеком. Чтобы включить Byparr, выполни `docker compose up -d byparr`. В Prowlarr открой **Settings → Indexers → Indexer Proxies** и выбери тип **FlareSolverr**. Для FlareSolverr укажи `http://flaresolverr:8191`, для Byparr — `http://byparr:8191`. Если добавляешь оба, задай разные теги, например `flaresolverr` и `byparr`. Назначь индексатору тег выбранного прокси и повтори **Test**. Для просмотра локальной медиатеки этот шаг можно пропустить. [Документация Prowlarr](https://wiki.servarr.com/prowlarr/settings#indexer-proxies)
+FlareSolverr и Byparr запускаются вместе со стеком при обычном `docker compose up -d`. В Prowlarr открой **Settings → Indexers → Indexer Proxies** и выбери тип **FlareSolverr**. Для FlareSolverr укажи `http://flaresolverr:8191`, для Byparr — `http://byparr:8191`. Если добавляешь оба, задай разные теги, например `flaresolverr` и `byparr`. Назначь индексатору тег выбранного прокси и повтори **Test**. Для просмотра локальной медиатеки этот шаг можно пропустить. [Документация Prowlarr](https://wiki.servarr.com/prowlarr/settings#indexer-proxies)
 
 ## Если что-то пошло не так
 

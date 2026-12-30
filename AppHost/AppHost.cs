@@ -75,7 +75,6 @@ Add("flaresolverr", "ghcr.io/flaresolverr/flaresolverr:v3.5.2", service =>
 
 Add("byparr", "ghcr.io/thephaseless/byparr:3.1.1", service =>
 {
-    service.Profiles = ["byparr"];
     service.ShmSize = "1gb";
     service.Tmpfs = ["/tmp:exec,mode=1777,size=1G"];
 });
