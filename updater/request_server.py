@@ -6,12 +6,38 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import tempfile
 import time
 
 QUEUE = Path("/queue")
 REQUEST = QUEUE / "request"
 STATE = QUEUE / "status.json"
-PASSWORD = os.environ.get("UPDATER_PASSWORD", "").encode()
+PASSWORD_FILE = QUEUE / "updater-password"
+PASSWORD = b""
+
+
+def load_password():
+    configured = os.environ.get("UPDATER_PASSWORD")
+    if configured:
+        return configured.encode()
+
+    try:
+        existing = PASSWORD_FILE.read_bytes().strip()
+        if existing:
+            return existing
+    except FileNotFoundError:
+        pass
+
+    password = secrets.token_urlsafe(24).encode("ascii")
+    with tempfile.NamedTemporaryFile(dir=QUEUE, delete=False) as temporary:
+        temporary.write(password + b"\n")
+    try:
+        os.replace(temporary.name, PASSWORD_FILE)
+    finally:
+        Path(temporary.name).unlink(missing_ok=True)
+    return password
+
 
 
 def update_status(*, include_backups=False):
@@ -28,7 +54,7 @@ def update_status(*, include_backups=False):
             return status
         return {**status, "state": "queued", "message": "Запрос передан обновлятору."}
     if time.time() - status["heartbeat"] > 25:
-        return {"state": "offline", "message": "Обновлятор недоступен. Запусти опциональный профиль обновления."}
+        return {"state": "offline", "message": "Обновлятор недоступен. Проверь контейнер release-worker."}
     return status
 
 
@@ -101,4 +127,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    PASSWORD = load_password()
     ThreadingHTTPServer(("0.0.0.0", 8090), Handler).serve_forever()

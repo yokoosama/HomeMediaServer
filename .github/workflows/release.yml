@@ -43,7 +43,7 @@ jobs:
 
           package=$(mktemp -d)
           git archive "$GITHUB_SHA" -- .env.example .gitignore LICENSE README.md \
-            docker-compose.yml compose.updater.yml config dashboard scripts updater Worker | tar -x -C "$package"
+            docker-compose.yml config dashboard scripts updater Worker | tar -x -C "$package"
           jq -n --arg tag "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
             '{tag: $tag, commit: $commit, repository: $repository}' > "$package/release-version.json"
           mkdir -p "$package/media/"{movies,anime,tvshows,torrents} "$package/.media-server-update/public"

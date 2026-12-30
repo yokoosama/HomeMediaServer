@@ -26,12 +26,11 @@ jobs:
         run: dotnet test AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj
       - name: Test archive updater
         run: dotnet test Updater.Tests/HomeMediaServer.Updater.Tests.csproj
-      - name: Validate optional updater profile
-        run: docker compose -f compose.updater.yml --profile updater config --quiet
       - name: Smoke-test updater image
         run: |
           docker build --tag home-media-updater:ci Worker
           docker run --rm --network none home-media-updater:ci --help
           docker run --rm --network none --entrypoint docker home-media-updater:ci compose version
+          bash tests/test_updater_startup.sh home-media-updater:ci
       - name: Test setup
         run: python -m unittest discover -s tests -v

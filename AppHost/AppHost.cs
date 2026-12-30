@@ -34,7 +34,6 @@ Add("dashboard", "nginx:stable-alpine", service =>
 
 Add("updater", python, service =>
 {
-    service.Profiles = ["updater"];
     service.Environment["UPDATER_PASSWORD"] = Variable("UPDATER_PASSWORD");
     service.Volumes =
     [
@@ -45,7 +44,25 @@ Add("updater", python, service =>
     service.ReadOnly = true;
     service.SecurityOpt = ["no-new-privileges:true"];
     service.CapDrop = ["ALL"];
+    service.CapAdd = ["DAC_OVERRIDE"];
 });
+
+builder.AddDockerfile("release-worker", "../Worker")
+    .PublishAsDockerComposeService((_, service) =>
+    {
+        service.Image = null;
+        service.Build = new Build { Context = "./Worker" };
+        service.Networks.Clear();
+        service.Restart = "unless-stopped";
+        service.CapDrop = ["ALL"];
+        service.CapAdd = ["DAC_OVERRIDE"];
+        service.SecurityOpt = ["no-new-privileges:true"];
+        service.Volumes =
+        [
+            Bind(".", "/installation"),
+            Bind(Variable("DOCKER_SOCKET", "/var/run/docker.sock"), "/var/run/docker.sock")
+        ];
+    });
 
 Add("flaresolverr", "ghcr.io/flaresolverr/flaresolverr:v3.5.2", service =>
 {

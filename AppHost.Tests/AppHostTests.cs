@@ -17,12 +17,17 @@ public sealed class AppHostTests
         string[] expected =
         [
             "byparr", "dashboard", "flaresolverr", "jellyfin", "jellyseerr", "prowlarr",
-            "qbittorrent", "radarr", "setup", "sonarr", "updater"
+            "qbittorrent", "radarr", "release-worker", "setup", "sonarr", "updater"
         ];
         var containers = model.Resources.OfType<ContainerResource>().OrderBy(resource => resource.Name, StringComparer.Ordinal).ToArray();
         Assert.Equal(expected, containers.Select(resource => resource.Name));
         Assert.All(containers, resource =>
         {
+            if (resource.Name == "release-worker")
+            {
+                Assert.Single(resource.Annotations.OfType<DockerfileBuildAnnotation>());
+                return;
+            }
             var image = Assert.Single(resource.Annotations.OfType<ContainerImageAnnotation>());
             Assert.False(string.IsNullOrWhiteSpace(image.Image));
             Assert.False(string.IsNullOrWhiteSpace(image.Tag));
