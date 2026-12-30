@@ -7,10 +7,6 @@ on:
         description: Stable release tag, such as v1.2.3
         required: true
         type: string
-      include_unix:
-        description: Also build Linux and macOS archives
-        type: boolean
-        default: false
 
 concurrency: home-media-server-release
 
@@ -21,9 +17,6 @@ jobs:
   checks:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/compose.yml
-    with:
-      package_launchers: true
-      include_unix: ${{ inputs.include_unix }}
 
   release:
     needs: checks
@@ -32,15 +25,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: launcher-*
-          path: ${{ runner.temp }}/launchers
       - name: Package and publish release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-          INCLUDE_UNIX: ${{ inputs.include_unix }}
         run: |
           set -euo pipefail
           if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]; then
@@ -55,33 +43,14 @@ jobs:
 
           package=$(mktemp -d)
           git archive "$GITHUB_SHA" -- .env.example .gitignore LICENSE README.md \
-            docker-compose.yml Start-MediaServer.cmd Start-MediaServer.ps1 Export-Jellyfin.cmd \
-            config dashboard scripts updater | tar -x -C "$package"
+            docker-compose.yml compose.updater.yml config dashboard scripts updater Worker | tar -x -C "$package"
           jq -n --arg tag "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
             '{tag: $tag, commit: $commit, repository: $repository}' > "$package/release-version.json"
-          archives=()
-          runtimes=(win-x64 win-arm64)
-          if [[ "$INCLUDE_UNIX" == true ]]; then
-            runtimes+=(linux-x64 linux-arm64 osx-x64 osx-arm64)
-          fi
-          for runtime in "${runtimes[@]}"; do
-            binary="$RUNNER_TEMP/launchers/launcher-$runtime/home-media-server"
-            if [[ "$runtime" == win-* ]]; then
-              binary+=".exe"
-              archive="$RUNNER_TEMP/HomeMediaServer-$VERSION-$runtime.zip"
-            else
-              archive="$RUNNER_TEMP/HomeMediaServer-$VERSION-$runtime.tar.gz"
-            fi
-            target="$package/${binary##*/}"
-            install -m 755 "$binary" "$target"
-            (cd "$package" && find . -type f ! -name release-files.json | LC_ALL=C sort |
-              jq -R -s 'split("\n") | map(select(length > 0) | ltrimstr("./"))' > release-files.json)
-            if [[ "$runtime" == win-* ]]; then
-              (cd "$package" && zip -q -r "$archive" .)
-            else
-              tar -czf "$archive" -C "$package" .
-            fi
-            rm "$target"
-            archives+=("$archive")
-          done
-          gh release create "$VERSION" "${archives[@]}" --target "$GITHUB_SHA" --latest --generate-notes
+          mkdir -p "$package/media/"{movies,anime,tvshows,torrents} "$package/.media-server-update/public"
+          jq '. + {universal: true, upstream: {repository}}' "$package/release-version.json" \
+            > "$package/.media-server-update/public/version.json"
+          (cd "$package" && find . -type f ! -name release-files.json ! -path './.media-server-update/*' | LC_ALL=C sort |
+            jq -R -s 'split("\n") | map(select(length > 0) | ltrimstr("./"))' > release-files.json)
+          archive="$RUNNER_TEMP/HomeMediaServer-$VERSION.zip"
+          (cd "$package" && zip -q -r "$archive" .)
+          gh release create "$VERSION" "$archive" --target "$GITHUB_SHA" --latest --generate-notes

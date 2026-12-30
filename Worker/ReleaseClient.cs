@@ -1,11 +1,10 @@
 using System.Net;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
-namespace HomeMediaServer.Launcher;
+namespace HomeMediaServer.Updater;
 
 internal sealed partial record ReleaseIdentity(
     [property: JsonPropertyName("repository")] string Repository,
@@ -49,22 +48,7 @@ internal sealed record ReleaseAsset(string Tag, string Url, string Digest, long 
 internal sealed class ReleaseClient(HttpClient http)
 {
     internal const long MaxArchive = 250 * 1024 * 1024;
-    internal static string ExecutableName => OperatingSystem.IsWindows() ? "home-media-server.exe" : "home-media-server";
-
-    internal static string RuntimeId()
-    {
-        var os = OperatingSystem.IsWindows() ? "win" : OperatingSystem.IsLinux() ? "linux" :
-            OperatingSystem.IsMacOS() ? "osx" : throw new InvalidOperationException("This OS has no release archive.");
-        var arch = RuntimeInformation.OSArchitecture switch
-        {
-            Architecture.Arm64 => "arm64",
-            Architecture.X64 => "x64",
-            _ => throw new InvalidOperationException("This CPU architecture has no release archive.")
-        };
-        return os + "-" + arch;
-    }
-
-    internal async Task<ReleaseAsset?> FindUpdateAsync(ReleaseIdentity installed, string runtime, CancellationToken token)
+    internal async Task<ReleaseAsset?> FindUpdateAsync(ReleaseIdentity installed, CancellationToken token)
     {
         var url = $"https://api.github.com/repos/{installed.Repository}/releases/latest";
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
@@ -89,8 +73,7 @@ internal sealed class ReleaseClient(HttpClient http)
         {
             return null;
         }
-        var extension = runtime.StartsWith("win-", StringComparison.Ordinal) ? "zip" : "tar.gz";
-        var name = $"HomeMediaServer-{tag}-{runtime}.{extension}";
+        var name = $"HomeMediaServer-{tag}.zip";
         var download = $"https://github.com/{installed.Repository}/releases/download/{tag}/{name}";
         foreach (var asset in release.GetProperty("assets").EnumerateArray())
         {
@@ -110,7 +93,7 @@ internal sealed class ReleaseClient(HttpClient http)
             }
             return new ReleaseAsset(tag!, download, digest[7..], size);
         }
-        throw new InvalidOperationException($"Release {tag} has no archive for {runtime}.");
+        throw new InvalidOperationException($"Release {tag} has no universal Compose archive.");
     }
 
     internal async Task DownloadAsync(ReleaseAsset asset, string destination, CancellationToken token)

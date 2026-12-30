@@ -1,13 +1,11 @@
-using System.Formats.Tar;
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using HomeMediaServer.Launcher;
+using HomeMediaServer.Updater;
 using Xunit;
 
-namespace HomeMediaServer.Launcher.Tests;
+namespace HomeMediaServer.Updater.Tests;
 
 public sealed class ReleaseUpdaterTests : IDisposable
 {
@@ -18,17 +16,17 @@ public sealed class ReleaseUpdaterTests : IDisposable
     private readonly string root = Directory.CreateTempSubdirectory("media-release-").FullName;
 
     [Fact]
-    public async Task InstallsTheFullPlatformArchiveAndKeepsLocalData()
+    public async Task InstallsTheFullComposeArchiveAndKeepsLocalData()
     {
         PrepareInstallation();
-        using var http = CreateHttp(CreatePlatformArchive(Files()));
+        using var http = CreateHttp(MakeArchive(Files()));
         var worker = new ReleaseWorker(root, new DockerCli(root, default), default);
         var applied = await worker.ApplyLatestAsync(new ReleaseClient(http), (path, _) =>
         {
             Assert.Equal(root, path);
             Assert.Equal(NewTag, ReleaseIdentity.Read(root)!.Tag);
             Assert.Equal("new compose", Read("docker-compose.yml"));
-            Assert.Equal("new executable", Read(ReleaseClient.ExecutableName));
+            Assert.Equal("new worker definition", Read("compose.updater.yml"));
             Assert.Equal("new dashboard", Read("dashboard/index.html.template"));
             Assert.Equal("new API", Read("updater/request_server.py"));
             Assert.False(File.Exists(Path.Combine(root, "scripts/obsolete.py")));
@@ -50,14 +48,14 @@ public sealed class ReleaseUpdaterTests : IDisposable
     public async Task RestoresThePreviousFilesWhenActivationFails()
     {
         PrepareInstallation();
-        using var http = CreateHttp(CreatePlatformArchive(Files()));
+        using var http = CreateHttp(MakeArchive(Files()));
         var worker = new ReleaseWorker(root, new DockerCli(root, default), default);
         await Assert.ThrowsAsync<InvalidOperationException>(() => worker.ApplyLatestAsync(new ReleaseClient(http), (_, _) =>
             throw new InvalidOperationException("Failed to start")));
 
         Assert.Equal(OldTag, ReleaseIdentity.Read(root)!.Tag);
         Assert.Equal("old compose", Read("docker-compose.yml"));
-        Assert.Equal("old executable", Read(ReleaseClient.ExecutableName));
+        Assert.Equal("old worker definition", Read("compose.updater.yml"));
         Assert.Equal("old file", Read("scripts/obsolete.py"));
         Assert.False(File.Exists(Path.Combine(root, "updater/request_server.py")));
         Assert.Contains(OldTag, Read(".media-server-update/public/version.json"));
@@ -68,7 +66,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
     public async Task RejectsAnArchiveWithAnIncorrectDigestBeforeActivation()
     {
         PrepareInstallation();
-        using var http = CreateHttp(CreatePlatformArchive(Files()), digest: new string('0', 64));
+        using var http = CreateHttp(MakeArchive(Files()), digest: new string('0', 64));
         var worker = new ReleaseWorker(root, new DockerCli(root, default), default);
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             worker.ApplyLatestAsync(new ReleaseClient(http), (_, _) => throw new Exception("Activation must not be called")));
@@ -80,8 +78,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
     public async Task SkipsAnOlderReleaseEvenIfGitHubMarksItLatest()
     {
         using var http = CreateHttp([], tag: OldTag);
-        var release = await new ReleaseClient(http).FindUpdateAsync(new ReleaseIdentity(Repository, NewTag, SampleCommit),
-            ReleaseClient.RuntimeId(), default);
+        var release = await new ReleaseClient(http).FindUpdateAsync(new ReleaseIdentity(Repository, NewTag, SampleCommit), default);
         Assert.Null(release);
     }
 
@@ -98,33 +95,38 @@ public sealed class ReleaseUpdaterTests : IDisposable
         Assert.Equal("old compose", Read("docker-compose.yml"));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void RejectsArchiveEntriesThatEscapeTheInstallation(bool zip)
+    [Fact]
+    public void RejectsArchiveEntriesThatEscapeTheInstallation()
     {
         var path = Path.Combine(root, "archive");
         var data = new Dictionary<string, string>(Files()) { ["scripts/../../.env"] = "overwrite" };
-        File.WriteAllBytes(path, MakeArchive(data, zip));
+        File.WriteAllBytes(path, MakeArchive(data));
         var staging = Path.Combine(root, "staging");
         Directory.CreateDirectory(staging);
-        Assert.Throws<InvalidOperationException>(() => ReleaseArchive.Extract(path, staging, zip));
+        Assert.Throws<InvalidOperationException>(() => ReleaseArchive.Extract(path, staging));
         Assert.False(File.Exists(Path.Combine(root, ".env")));
     }
 
     [Fact]
-    public void RejectsTarSymlinks()
+    public void RejectsZipSymlinks()
     {
         var path = Path.Combine(root, "archive");
         using (var stream = File.Create(path))
-        using (var gzip = new GZipStream(stream, CompressionLevel.Fastest))
-        using (var writer = new TarWriter(gzip))
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Create))
         {
-            writer.WriteEntry(new PaxTarEntry(TarEntryType.SymbolicLink, "scripts/link") { LinkName = "../../.env" });
+            archive.CreateEntry("scripts/link").ExternalAttributes = unchecked((int)0xA1FF0000);
         }
         var staging = Path.Combine(root, "staging");
         Directory.CreateDirectory(staging);
-        Assert.Throws<InvalidOperationException>(() => ReleaseArchive.Extract(path, staging, zip: false));
+        Assert.Throws<InvalidOperationException>(() => ReleaseArchive.Extract(path, staging));
+    }
+
+    [Fact]
+    public void UsesDaemonPathsForRelativeMounts()
+    {
+        Assert.Equal("/run/desktop/mnt/host/project/media/movies",
+            ComposeDeployment.HostPath("/run/desktop/mnt/host/project", "./media/movies"));
+        Assert.Throws<InvalidOperationException>(() => ComposeDeployment.HostPath("/install", "./../outside"));
     }
 
     public void Dispose() => Directory.Delete(root, recursive: true);
@@ -133,7 +135,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
     {
         Write(".env", "LOCAL_SECRET=keep");
         Write("docker-compose.yml", "old compose");
-        Write(ReleaseClient.ExecutableName, "old executable");
+        Write("compose.updater.yml", "old worker definition");
         Write("release-version.json", Identity(OldTag));
         Write("release-files.json", "[\"scripts/obsolete.py\"]");
         Write("scripts/obsolete.py", "old file");
@@ -148,8 +150,10 @@ public sealed class ReleaseUpdaterTests : IDisposable
     {
         [".env.example"] = "example configuration",
         ["docker-compose.yml"] = "new compose",
-        [ReleaseClient.ExecutableName] = "new executable",
+        ["compose.updater.yml"] = "new worker definition",
+        ["Worker/Dockerfile"] = "new worker source",
         ["release-version.json"] = Identity(NewTag),
+        [".media-server-update/public/version.json"] = Identity(NewTag),
         ["release-files.json"] = "[]",
         ["dashboard/index.html.template"] = "new dashboard",
         ["dashboard/default.conf"] = "new nginx config",
@@ -169,28 +173,15 @@ public sealed class ReleaseUpdaterTests : IDisposable
 
     private string Read(string path) => File.ReadAllText(Path.Combine(root, path));
 
-    private static byte[] CreatePlatformArchive(Dictionary<string, string> files) => MakeArchive(files, OperatingSystem.IsWindows());
-
-    private static byte[] MakeArchive(Dictionary<string, string> files, bool zip)
+    private static byte[] MakeArchive(Dictionary<string, string> files)
     {
         using var output = new MemoryStream();
-        if (zip)
+        using (var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
         {
-            using var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
             foreach (var (path, text) in files)
             {
                 using var writer = new StreamWriter(archive.CreateEntry(path).Open());
                 writer.Write(text);
-            }
-        }
-        else
-        {
-            using var gzip = new GZipStream(output, CompressionLevel.Fastest, leaveOpen: true);
-            using var writer = new TarWriter(gzip);
-            foreach (var (path, text) in files)
-            {
-                using var data = new MemoryStream(Encoding.UTF8.GetBytes(text));
-                writer.WriteEntry(new PaxTarEntry(TarEntryType.RegularFile, "./" + path) { DataStream = data });
             }
         }
         return output.ToArray();
@@ -198,9 +189,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
 
     private static HttpClient CreateHttp(byte[] archive, string tag = NewTag, string? digest = null)
     {
-        var runtime = ReleaseClient.RuntimeId();
-        var extension = OperatingSystem.IsWindows() ? "zip" : "tar.gz";
-        var file = $"HomeMediaServer-{tag}-{runtime}.{extension}";
+        var file = $"HomeMediaServer-{tag}.zip";
         var api = $"https://api.github.com/repos/{Repository}/releases/latest";
         var download = $"https://github.com/{Repository}/releases/download/{tag}/{file}";
         var response = JsonSerializer.Serialize(new

@@ -5,13 +5,6 @@ on:
   push:
     branches: [main]
   workflow_call:
-    inputs:
-      package_launchers:
-        type: boolean
-        default: false
-      include_unix:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -31,53 +24,14 @@ jobs:
         run: dotnet tool restore
       - name: Test Aspire and published Compose
         run: dotnet test AppHost.Tests/HomeMediaServer.AppHost.Tests.csproj
-      - name: Test launcher workflow
+      - name: Test archive updater
+        run: dotnet test Updater.Tests/HomeMediaServer.Updater.Tests.csproj
+      - name: Validate optional updater profile
+        run: docker compose -f compose.updater.yml --profile updater config --quiet
+      - name: Smoke-test updater image
         run: |
-          dotnet test Launcher.Tests/HomeMediaServer.Launcher.Tests.csproj
-          bash tests/test_launcher.sh "$PWD/Launcher/bin/Debug/net10.0/home-media-server"
+          docker build --tag home-media-updater:ci Worker
+          docker run --rm --network none home-media-updater:ci --help
+          docker run --rm --network none --entrypoint docker home-media-updater:ci compose version
       - name: Test setup
         run: python -m unittest discover -s tests -v
-
-  updater:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Test archive updater on Windows
-        run: dotnet test Launcher.Tests/HomeMediaServer.Launcher.Tests.csproj
-      - name: Test release updater
-        shell: powershell
-        run: ./tests/test_media_release.ps1
-
-  launcher:
-    name: Launcher (${{ matrix.runtime }})
-    runs-on: ${{ fromJSON('{"win-x64":"windows-latest","win-arm64":"windows-11-arm","linux-x64":"ubuntu-latest","linux-arm64":"ubuntu-24.04-arm","osx-x64":"macos-15-intel","osx-arm64":"macos-latest"}')[matrix.runtime] }}
-    env:
-      EXECUTABLE: ${{ startsWith(matrix.runtime, 'win-') && 'home-media-server.exe' || 'home-media-server' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runtime: ${{ fromJSON(inputs.include_unix && '["win-x64","win-arm64","linux-x64","linux-arm64","osx-x64","osx-arm64"]' || '["win-x64","win-arm64"]') }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Publish and smoke-test the self-contained launcher
-        shell: bash
-        env:
-          RUNTIME: ${{ matrix.runtime }}
-        run: |
-          dotnet publish Launcher/HomeMediaServer.Launcher.csproj -c Release -r "$RUNTIME" \
-            --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true \
-            -p:DebugType=none -o launcher-bundle
-          test -f "launcher-bundle/$EXECUTABLE"
-          "launcher-bundle/$EXECUTABLE" --help
-      - uses: actions/upload-artifact@v4
-        if: inputs.package_launchers
-        with:
-          name: launcher-${{ matrix.runtime }}
-          path: launcher-bundle/${{ env.EXECUTABLE }}
-          if-no-files-found: error

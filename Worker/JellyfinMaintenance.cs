@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
-namespace HomeMediaServer.Launcher;
+namespace HomeMediaServer.Updater;
 
 internal sealed partial class JellyfinMaintenance(string root, DockerCli docker, CancellationToken cancellationToken)
 {

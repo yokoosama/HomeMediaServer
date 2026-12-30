@@ -2,33 +2,14 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace HomeMediaServer.Launcher;
+namespace HomeMediaServer.Updater;
 
 internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationToken token)
 {
     private string Queue => Path.Combine(root, ".media-server-update");
     private string Request => Path.Combine(Queue, "request");
 
-    internal async Task EnableAsync(bool initializePassword)
-    {
-        var config = await docker.ConfigAsync("updater");
-        var password = config["services"]!["updater"]!["environment"]!["UPDATER_PASSWORD"]?.GetValue<string>();
-        if (string.IsNullOrEmpty(password) && initializePassword)
-        {
-            await InstallationFiles.CreateUpdaterPasswordAsync(root);
-        }
-        await docker.RequireComposeAsync("Could not start the dashboard update API.", initializePassword
-            ? ["up", "-d", "--no-deps", "updater"]
-            : ["up", "-d", "--force-recreate", "--no-deps", "--pull", "always", "updater"]);
-    }
-
-    internal async Task QueueUpdateAsync()
-    {
-        await using var request = new FileStream(Request, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
-        await request.WriteAsync("update"u8.ToArray(), token);
-    }
-
-    internal async Task RunAsync(int? recoveryParent = null)
+    internal async Task RunAsync()
     {
         using var workerLock = await AcquireWorkerLockAsync();
         if (workerLock is null)
@@ -36,43 +17,12 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
             return;
         }
 
-        using var log = new StreamWriter(Path.Combine(Queue, "archive-updater.log"), append: true) { AutoFlush = true };
-        Console.SetOut(log);
-        Console.SetError(log);
-        if (recoveryParent is { } parent)
+        new ReleaseTransaction(root).Recover();
+        if (!File.Exists(Path.Combine(Queue, "public", "version.json")) && ReleaseIdentity.Read(root) is not null)
         {
-            try
-            {
-                await WriteStateAsync("running", "Восстанавливаются файлы после прерванного обновления.");
-                await BackgroundLauncher.WaitForLauncherExitAsync(parent, token);
-                using var operationLock = File.Open(Path.Combine(root, ".media-server-start.lock"),
-                    FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-                new ReleaseTransaction(root).Recover();
-                await BackgroundLauncher.ActivateAsync(root, token);
-                await InstallationFiles.WriteVersionAsync(root);
-                File.Delete(Request);
-                await WriteStateAsync("succeeded", "Сервер запущен с предыдущим релизом.");
-                BackgroundLauncher.Start(root, handoff: true);
-            }
-            catch (Exception error) when (!token.IsCancellationRequested)
-            {
-                Console.Error.WriteLine(error);
-                await WriteStateAsync("failed", "Не удалось восстановить файлы. Подробности в archive-updater.log.");
-            }
-            return;
+            await InstallationFiles.WriteVersionAsync(root);
         }
-        var workers = BackgroundLauncher.Workers(root);
-        foreach (var directory in Directory.EnumerateDirectories(workers))
-        {
-            if (Directory.GetLastWriteTimeUtc(directory) < DateTime.UtcNow.AddDays(-1) &&
-                !Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar).Equals(directory, StringComparison.OrdinalIgnoreCase))
-            {
-                try { Directory.Delete(directory, recursive: true); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-            }
-        }
-
+        var deployment = new ComposeDeployment(docker, token);
         var state = "idle";
         var message = "Готов к работе.";
         var previousStatus = Path.Combine(Queue, "status.json");
@@ -113,7 +63,6 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                     continue;
                 }
 
-                var restartWorker = false;
                 try
                 {
                     await WriteStateAsync("running", "Выполняется запрос.");
@@ -121,13 +70,12 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     if (request == "update")
                     {
-                        var applied = await ApplyLatestAsync(new ReleaseClient(http), BackgroundLauncher.ActivateAsync);
+                        var applied = await ApplyLatestAsync(new ReleaseClient(http), deployment.ActivateAsync);
                         message = applied is null ? "Нового стабильного релиза нет." : $"Развёрнут релиз {applied}.";
-                        restartWorker = applied is not null;
                     }
                     else
                     {
-                        message = await RunMaintenanceAsync(request);
+                        message = await RunMaintenanceAsync(request, deployment);
                     }
                     state = "succeeded";
                 }
@@ -135,18 +83,14 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                 {
                     Console.Error.WriteLine(error);
                     state = "failed";
-                    message = "Не удалось выполнить запрос. Подробности в .media-server-update/archive-updater.log.";
+                    message = "Не удалось выполнить запрос. Подробности в логах контейнера release-worker.";
                 }
                 finally
                 {
                     File.Delete(Request);
                 }
                 await WriteStateAsync(state, message);
-                if (restartWorker)
-                {
-                    BackgroundLauncher.Start(root, handoff: true);
-                    return;
-                }
+
             }
 
             await Task.Delay(TimeSpan.FromSeconds(2), token);
@@ -158,9 +102,8 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
         var transaction = new ReleaseTransaction(root);
         transaction.Recover();
         var installed = ReleaseIdentity.Read(root) ?? throw new InvalidOperationException("Install an archive from GitHub Releases first.");
-        var runtime = ReleaseClient.RuntimeId();
         await WriteStateAsync("running", "Проверяется последний стабильный релиз.");
-        var asset = await client.FindUpdateAsync(installed, runtime, token);
+        var asset = await client.FindUpdateAsync(installed, token);
         if (asset is null)
         {
             return null;
@@ -173,8 +116,7 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(10));
             await client.DownloadAsync(asset, transaction.DownloadPath, timeout.Token);
-            var files = ReleaseArchive.Extract(transaction.DownloadPath, transaction.Staging,
-                runtime.StartsWith("win-", StringComparison.Ordinal));
+            var files = ReleaseArchive.Extract(transaction.DownloadPath, transaction.Staging);
             var package = ReleaseIdentity.Read(transaction.Staging);
             if (package is null || package.Tag != asset.Tag || package.Repository != installed.Repository)
             {
@@ -196,9 +138,10 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
         return asset.Tag;
     }
 
-    private async Task<string> RunMaintenanceAsync(string request)
+    private async Task<string> RunMaintenanceAsync(string request, ComposeDeployment deployment)
     {
-        var maintenance = new JellyfinMaintenance(root, docker, token);
+        using var model = await deployment.RenderAsync();
+        var maintenance = new JellyfinMaintenance(root, model.Docker, token);
         switch (request)
         {
             case "export":

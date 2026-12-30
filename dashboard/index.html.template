@@ -87,7 +87,7 @@
       try {
         const response = await fetch('/api/version', { cache: 'no-store' });
         if (!response.ok) throw new Error();
-        const { commit, tag, runtime, modified, upstream } = await response.json();
+        const { commit, tag, universal, runtime, modified, upstream } = await response.json();
 
         if (commit) {
           const shortCommit = commit.slice(0, 7);
@@ -123,6 +123,11 @@
         available = latest.tag_name;
         if (latest.tag_name === tag) {
           available += ' · актуальная';
+        } else if (universal) {
+          const expected = 'HomeMediaServer-' + latest.tag_name + '.zip';
+          if (!latest.assets?.some(asset => asset.name === expected && asset.state === 'uploaded')) {
+            available += ' · нет архива Compose';
+          }
         } else if (runtime) {
           const extension = runtime.startsWith('win-') ? 'zip' : 'tar.gz';
           const expected = 'HomeMediaServer-' + latest.tag_name + '-' + runtime + '.' + extension;

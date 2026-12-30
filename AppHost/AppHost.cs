@@ -8,7 +8,7 @@ var compose = builder.AddDockerComposeEnvironment("media-stack").WithDashboard(f
 
 const string lan = "${LAN_BIND_IP:-127.0.0.1}";
 const string jellyfinLan = "${JELLYFIN_BIND_IP:-" + lan + "}";
-const string media = "${MEDIA_ROOT:-D:/dem0n/media}";
+const string media = "${MEDIA_ROOT:-./media}";
 const string timezone = "${TZ:-Europe/Ljubljana}";
 const string python = "python:3.13-alpine";
 

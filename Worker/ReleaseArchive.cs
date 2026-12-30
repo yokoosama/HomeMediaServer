@@ -1,53 +1,35 @@
-using System.Formats.Tar;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 
-namespace HomeMediaServer.Launcher;
+namespace HomeMediaServer.Updater;
 
 internal static partial class ReleaseArchive
 {
     private const long MaxExpandedSize = 512 * 1024 * 1024;
     private const int MaxEntries = 3000;
 
-    internal static IReadOnlyCollection<string> Extract(string archive, string staging, bool zip)
+    internal static IReadOnlyCollection<string> Extract(string archive, string staging)
     {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var entries = 0;
         long remaining = MaxExpandedSize;
         using var source = File.OpenRead(archive);
 
-        if (zip)
+        using var reader = new ZipArchive(source);
+        foreach (var entry in reader.Entries)
         {
-            using var reader = new ZipArchive(source);
-            foreach (var entry in reader.Entries)
+            var type = (entry.ExternalAttributes >> 16) & 0xF000;
+            var directory = entry.FullName.EndsWith('/');
+            if (type is not (0 or 0x4000 or 0x8000) || (type == 0x4000 && !directory) ||
+                (type == 0x8000 && directory) || (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0)
             {
-                var type = (entry.ExternalAttributes >> 16) & 0xF000;
-                var directory = entry.FullName.EndsWith('/');
-                if (type is not (0 or 0x4000 or 0x8000) || (type == 0x4000 && !directory) ||
-                    (type == 0x8000 && directory) || (entry.ExternalAttributes & (int)FileAttributes.ReparsePoint) != 0)
-                {
-                    throw new InvalidOperationException("Release ZIP contains a link or unsupported entry.");
-                }
-                using var contents = entry.Open();
-                ExtractEntry(entry.FullName, contents, entry.Length, directory);
+                throw new InvalidOperationException("Release ZIP contains a link or unsupported entry.");
             }
-        }
-        else
-        {
-            using var gzip = new GZipStream(source, CompressionMode.Decompress);
-            using var reader = new TarReader(gzip);
-            while (reader.GetNextEntry() is { } entry)
-            {
-                var directory = entry.EntryType == TarEntryType.Directory;
-                if (!directory && entry.EntryType is not (TarEntryType.RegularFile or TarEntryType.V7RegularFile))
-                {
-                    throw new InvalidOperationException("Release tarball contains a link or unsupported entry.");
-                }
-                ExtractEntry(entry.Name, entry.DataStream ?? Stream.Null, entry.Length, directory);
-            }
+            using var contents = entry.Open();
+            ExtractEntry(entry.FullName, contents, entry.Length, directory);
         }
 
-        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", ReleaseClient.ExecutableName,
+        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", "compose.updater.yml", "Worker/Dockerfile",
             "dashboard/index.html.template", "dashboard/default.conf", "scripts/setup.py", "updater/request_server.py"];
         if (required.Any(path => !File.Exists(Path.Combine(staging, path))))
         {
@@ -62,6 +44,10 @@ internal static partial class ReleaseArchive
                 throw new InvalidOperationException("The release archive exceeds extraction limits.");
             }
             var path = name.StartsWith("./", StringComparison.Ordinal) ? name[2..] : name;
+            if (path is ".media-server-update/" or ".media-server-update/public/" or ".media-server-update/public/version.json")
+            {
+                return;
+            }
             if (directory)
             {
                 path = path.TrimEnd('/');
@@ -69,7 +55,7 @@ internal static partial class ReleaseArchive
                 {
                     return;
                 }
-                if (path != "config" && !IsManagedPath(path + "/entry"))
+                if (path is not ("config" or "media" or "media/movies" or "media/anime" or "media/tvshows" or "media/torrents") && !IsManagedPath(path + "/entry"))
                 {
                     throw new InvalidOperationException("Release archive contains an unexpected directory.");
                 }
@@ -111,8 +97,8 @@ internal static partial class ReleaseArchive
             return false;
         }
         return path is ".env.example" or ".gitignore" or "LICENSE" or "README.md" or "docker-compose.yml" or
-            "release-version.json" or ReleaseTransaction.Inventory or "Start-MediaServer.cmd" or "Start-MediaServer.ps1" or "Export-Jellyfin.cmd" ||
-            path == ReleaseClient.ExecutableName ||
+            "release-version.json" or ReleaseTransaction.Inventory or "compose.updater.yml" ||
+            path.StartsWith("Worker/", StringComparison.Ordinal) ||
             path.StartsWith("dashboard/", StringComparison.Ordinal) ||
             path.StartsWith("scripts/", StringComparison.Ordinal) ||
             path.StartsWith("updater/", StringComparison.Ordinal) ||
