@@ -26,7 +26,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
             Assert.Equal(root, path);
             Assert.Equal(NewTag, ReleaseIdentity.Read(root)!.Tag);
             Assert.Equal("new compose", Read("docker-compose.yml"));
-            Assert.Equal("new worker definition", Read("compose.updater.yml"));
+            Assert.Equal("new worker definition", Read("Worker/Dockerfile"));
             Assert.Equal("new dashboard", Read("dashboard/index.html.template"));
             Assert.Equal("new API", Read("updater/request_server.py"));
             Assert.False(File.Exists(Path.Combine(root, "scripts/obsolete.py")));
@@ -55,7 +55,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
 
         Assert.Equal(OldTag, ReleaseIdentity.Read(root)!.Tag);
         Assert.Equal("old compose", Read("docker-compose.yml"));
-        Assert.Equal("old worker definition", Read("compose.updater.yml"));
+        Assert.Equal("old worker definition", Read("Worker/Dockerfile"));
         Assert.Equal("old file", Read("scripts/obsolete.py"));
         Assert.False(File.Exists(Path.Combine(root, "updater/request_server.py")));
         Assert.Contains(OldTag, Read(".media-server-update/public/version.json"));
@@ -129,13 +129,23 @@ public sealed class ReleaseUpdaterTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => ComposeDeployment.HostPath("/install", "./../outside"));
     }
 
+    [Fact]
+    public void AnUpdateLeavesItsOwnWorkerRunning()
+    {
+        var model = System.Text.Json.Nodes.JsonNode.Parse("""{"services":{"dashboard":{},"updater":{},"release-worker":{}}}""")!.AsObject();
+        ComposeDeployment.ExcludeRunningUpdater(model);
+        Assert.Null(model["services"]!["release-worker"]);
+        Assert.NotNull(model["services"]!["dashboard"]);
+        Assert.NotNull(model["services"]!["updater"]);
+    }
+
     public void Dispose() => Directory.Delete(root, recursive: true);
 
     private void PrepareInstallation()
     {
         Write(".env", "LOCAL_SECRET=keep");
         Write("docker-compose.yml", "old compose");
-        Write("compose.updater.yml", "old worker definition");
+        Write("Worker/Dockerfile", "old worker definition");
         Write("release-version.json", Identity(OldTag));
         Write("release-files.json", "[\"scripts/obsolete.py\"]");
         Write("scripts/obsolete.py", "old file");
@@ -150,8 +160,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
     {
         [".env.example"] = "example configuration",
         ["docker-compose.yml"] = "new compose",
-        ["compose.updater.yml"] = "new worker definition",
-        ["Worker/Dockerfile"] = "new worker source",
+        ["Worker/Dockerfile"] = "new worker definition",
         ["release-version.json"] = Identity(NewTag),
         [".media-server-update/public/version.json"] = Identity(NewTag),
         ["release-files.json"] = "[]",

@@ -29,7 +29,7 @@ internal static partial class ReleaseArchive
             ExtractEntry(entry.FullName, contents, entry.Length, directory);
         }
 
-        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", "compose.updater.yml", "Worker/Dockerfile",
+        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", "Worker/Dockerfile",
             "dashboard/index.html.template", "dashboard/default.conf", "scripts/setup.py", "updater/request_server.py"];
         if (required.Any(path => !File.Exists(Path.Combine(staging, path))))
         {

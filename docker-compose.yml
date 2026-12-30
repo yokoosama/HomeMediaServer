@@ -54,11 +54,32 @@ services:
       bind:
         create_host_path: true
     restart: "unless-stopped"
+    cap_add:
+    - "DAC_OVERRIDE"
     cap_drop:
     - "ALL"
-    profiles:
-    - "updater"
     read_only: true
+    security_opt:
+    - "no-new-privileges:true"
+  release-worker:
+    build:
+      context: "./Worker"
+    volumes:
+    - type: "bind"
+      target: "/installation"
+      source: "."
+      bind:
+        create_host_path: false
+    - type: "bind"
+      target: "/var/run/docker.sock"
+      source: "${DOCKER_SOCKET:-/var/run/docker.sock}"
+      bind:
+        create_host_path: false
+    restart: "unless-stopped"
+    cap_add:
+    - "DAC_OVERRIDE"
+    cap_drop:
+    - "ALL"
     security_opt:
     - "no-new-privileges:true"
   flaresolverr:

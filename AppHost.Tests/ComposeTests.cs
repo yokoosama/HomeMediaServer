@@ -46,11 +46,26 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
 
         // Setup and the optional services must be absent when Compose starts its default profile.
         var defaults = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);
-        foreach (var service in new[] { "byparr", "setup", "updater" })
+        foreach (var service in new[] { "byparr", "setup" })
         {
             Assert.Null(defaults["services"]![service]);
             Assert.Equal(service, Assert.Single(model["services"]![service]!["profiles"]!.AsArray())!.GetValue<string>());
         }
+    }
+
+    [Fact]
+    public async Task PlainComposeUpIncludesTheUpdaterAndOnlyTheWorkerGetsTheDockerSocket()
+    {
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);
+        var services = model["services"]!.AsObject();
+        Assert.NotNull(services["updater"]);
+        var worker = services["release-worker"]!;
+        Assert.NotNull(worker["build"]);
+        Assert.Null(worker["profiles"]);
+        var socketUsers = services.Where(service => service.Value?["volumes"] is JsonArray mounts &&
+            mounts.Any(mount => mount?["target"]?.GetValue<string>() == "/var/run/docker.sock"));
+        Assert.Equal("release-worker", Assert.Single(socketUsers).Key);
+        Assert.Contains(worker["volumes"]!.AsArray(), mount => mount?["target"]?.GetValue<string>() == "/installation");
     }
 
     [Fact]

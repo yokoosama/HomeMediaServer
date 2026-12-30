@@ -10,7 +10,7 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         cancellationToken.ThrowIfCancellationRequested();
         using var model = await RenderAsync();
         var services = model.Configuration["services"]!.AsObject();
-        var core = services.Where(service => service.Value?["profiles"] is null && service.Key != "jellyseerr")
+        var core = services.Where(service => service.Value?["profiles"] is null && service.Key is not ("jellyseerr" or "updater"))
             .Select(service => service.Key).ToArray();
         if (core.Length == 0)
         {
@@ -77,10 +77,17 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
 
     internal async Task<DeploymentModel> RenderAsync()
     {
+        var worker = await InspectContainerAsync(Environment.MachineName);
+        var project = worker["Config"]?["Labels"]?["com.docker.compose.project"]?.GetValue<string>();
+        if (string.IsNullOrEmpty(project))
+        {
+            throw new InvalidOperationException("The updater must run in the Compose project it updates.");
+        }
         var rendered = await docker.RequireAsync("Could not render the Compose project.",
-            ["compose", "--profile", "*", "config", "--format", "json", "--no-path-resolution"], capture: true);
+            ["compose", "--project-name", project, "--profile", "*", "config", "--format", "json", "--no-path-resolution"], capture: true);
         var config = JsonNode.Parse(rendered)!.AsObject();
-        var mounts = await InspectMountsAsync(Environment.MachineName);
+        ExcludeRunningUpdater(config);
+        var mounts = BindMounts(worker);
         if (!mounts.TryGetValue("/installation", out var hostRoot))
         {
             throw new InvalidOperationException("The updater cannot locate its installation bind mount on the Docker host.");
@@ -112,8 +119,8 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
                     if (existing is null)
                     {
                         var id = await docker.RequireAsync("Could not locate existing media mounts.",
-                            ["compose", "--profile", "*", "ps", "--all", "-q", service], capture: true);
-                        existing = id.Trim().Length != 0 ? await InspectMountsAsync(id.Trim()) : [];
+                            ["compose", "--project-name", project, "--profile", "*", "ps", "--all", "-q", service], capture: true);
+                        existing = id.Trim().Length != 0 ? BindMounts(await InspectContainerAsync(id.Trim())) : [];
                     }
                     var target = volume["target"]!.GetValue<string>();
                     volume["source"] = existing.TryGetValue(target, out var mounted)
@@ -125,6 +132,9 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         return await DeploymentModel.CreateAsync(config, docker);
     }
 
+    internal static void ExcludeRunningUpdater(JsonObject config) =>
+        config["services"]!.AsObject().Remove("release-worker");
+
     internal static string HostPath(string hostRoot, string relative)
     {
         if (!relative.StartsWith("./", StringComparison.Ordinal) || relative[2..].Split('/').Any(part => part is ".." or ".") ||
@@ -135,14 +145,17 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         return hostRoot.TrimEnd('/', '\\') + "/" + relative[2..];
     }
 
-    private async Task<Dictionary<string, string>> InspectMountsAsync(string container)
+    private async Task<JsonObject> InspectContainerAsync(string container)
     {
-        var json = await docker.RequireAsync("Could not read runtime mounts.",
-            ["inspect", "--format", "{{json .Mounts}}", container], capture: true);
-        return JsonNode.Parse(json)!.AsArray()
+        var json = await docker.RequireAsync("Could not read the running container.",
+            ["inspect", "--type", "container", container], capture: true);
+        return JsonNode.Parse(json)!.AsArray().Single()!.AsObject();
+    }
+
+    private static Dictionary<string, string> BindMounts(JsonObject container) =>
+        container["Mounts"]!.AsArray()
             .Where(mount => mount?["Type"]?.GetValue<string>() == "bind")
             .ToDictionary(mount => mount!["Destination"]!.GetValue<string>(), mount => mount!["Source"]!.GetValue<string>());
-    }
 
     [GeneratedRegex(@"temporary password is provided for this session:\s*(\S+)")]
     private static partial Regex TemporaryPassword();
