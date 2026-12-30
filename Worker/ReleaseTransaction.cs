@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace HomeMediaServer.Launcher;
+namespace HomeMediaServer.Updater;
 
 internal sealed class ReleaseTransaction(string root)
 {
@@ -56,6 +56,12 @@ internal sealed class ReleaseTransaction(string root)
         var changes = new List<Change>();
         foreach (var path in files.Concat(previous).Distinct(StringComparer.OrdinalIgnoreCase))
         {
+            if (path is "home-media-server" or "home-media-server.exe" or "Start-MediaServer.cmd" or
+                "Start-MediaServer.ps1" or "Export-Jellyfin.cmd" or "scripts/MediaRelease.ps1" or
+                "scripts/Write-DeployedVersion.ps1" or "updater/Watch-MediaUpdates.ps1")
+            {
+                continue;
+            }
             var destination = Destination(path);
             var exists = File.Exists(destination);
             if (ReleaseArchive.IsUserConfiguration(path) && (exists || !files.Contains(path)))
@@ -139,12 +145,6 @@ internal sealed class ReleaseTransaction(string root)
         try
         {
             File.Copy(source, temporary);
-            if (!OperatingSystem.IsWindows() && Path.GetFileName(destination) == ReleaseClient.ExecutableName)
-            {
-                File.SetUnixFileMode(temporary, UnixFileMode.UserRead | UnixFileMode.UserWrite |
-                    UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-            }
             File.Move(temporary, destination, overwrite: true);
         }
         finally

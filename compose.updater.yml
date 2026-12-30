@@ -1,0 +1,18 @@
+name: media-stack-updater
+services:
+  release-worker:
+    profiles: [updater]
+    build: ./Worker
+    restart: unless-stopped
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: .
+        target: /installation
+      - type: bind
+        source: ${DOCKER_SOCKET:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: false

@@ -16,7 +16,7 @@ __pycache__/
 /AppHost.Tests/obj/
 /aspire-output/
 
-/Launcher/bin/
-/Launcher/obj/
-/Launcher.Tests/bin/
-/Launcher.Tests/obj/
+/Worker/bin/
+/Worker/obj/
+/Updater.Tests/bin/
+/Updater.Tests/obj/

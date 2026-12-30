@@ -28,7 +28,7 @@ def update_status(*, include_backups=False):
             return status
         return {**status, "state": "queued", "message": "Запрос передан обновлятору."}
     if time.time() - status["heartbeat"] > 25:
-        return {"state": "offline", "message": "Обновлятор недоступен. Запусти лаунчер медиасервера."}
+        return {"state": "offline", "message": "Обновлятор недоступен. Запусти опциональный профиль обновления."}
     return status
 
 

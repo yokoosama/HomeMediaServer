@@ -1,0 +1,174 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace HomeMediaServer.Updater;
+
+internal sealed partial class ComposeDeployment(DockerCli docker, CancellationToken token)
+{
+    internal async Task ActivateAsync(string root, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var model = await RenderAsync();
+        var services = model.Configuration["services"]!.AsObject();
+        var core = services.Where(service => service.Value?["profiles"] is null && service.Key != "jellyseerr")
+            .Select(service => service.Key).ToArray();
+        if (core.Length == 0)
+        {
+            throw new InvalidOperationException("The release has no core services.");
+        }
+        await model.Docker.RequireComposeAsync("Could not start the new release.",
+            ["up", "-d", "--wait", "--wait-timeout", "180", "--pull", "always", .. core]);
+
+        // Bind-mounted individual files may still refer to the old inode after an atomic replacement.
+        await model.Docker.RequireComposeAsync("Could not reload the dashboard and request API.",
+            "up", "-d", "--no-deps", "--force-recreate", "dashboard", "updater");
+        var optional = new List<string> { "jellyseerr" };
+        if (services.ContainsKey("byparr"))
+        {
+            var running = await model.Docker.CaptureRequiredComposeAsync("Could not check the Byparr profile.",
+                "--profile", "byparr", "ps", "--status", "running", "-q", "byparr");
+            if (!string.IsNullOrWhiteSpace(running))
+            {
+                optional.Add("byparr");
+            }
+        }
+        foreach (var service in optional)
+        {
+            if (services.ContainsKey(service) && (await model.Docker.ComposeAsync("up", "-d", "--no-deps", service)).ExitCode != 0)
+            {
+                Console.Error.WriteLine($"Optional service {service} could not start.");
+            }
+        }
+
+        var setup = services["setup"]?["environment"];
+        var credentials = new[] { "QBITTORRENT_PASSWORD", "JELLYFIN_ADMIN_PASSWORD", "ARR_ADMIN_PASSWORD", "RUTRACKER_USERNAME", "RUTRACKER_PASSWORD" };
+        if (setup is null || credentials.All(key => string.IsNullOrEmpty(setup[key]?.GetValue<string>())))
+        {
+            return;
+        }
+        var initial = setup["QBITTORRENT_INITIAL_PASSWORD"]?.GetValue<string>();
+        var password = setup["QBITTORRENT_PASSWORD"]?.GetValue<string>();
+        var args = new List<string> { "run", "--rm", "--no-deps", "-T" };
+        if (!string.IsNullOrEmpty(password) && (string.IsNullOrEmpty(initial) || initial == password))
+        {
+            var logs = await model.Docker.CaptureComposeAsync("logs", "--no-color", "qbittorrent");
+            var temporary = TemporaryPassword().Matches(logs.Output).LastOrDefault();
+            if (logs.ExitCode == 0 && temporary is not null)
+            {
+                args.AddRange(["-e", "QBITTORRENT_INITIAL_PASSWORD=" + temporary.Groups[1].Value]);
+            }
+        }
+        args.Add("setup");
+        await model.Docker.RequireComposeAsync("Could not configure the release.", [.. args]);
+        if (!string.IsNullOrEmpty(setup["JELLYFIN_ADMIN_PASSWORD"]?.GetValue<string>()))
+        {
+            string[] command = ["run", "--rm", "--no-deps", "-T", "setup", "python", "-u", "/setup.py"];
+            var enhanced = await model.Docker.ComposeAsync([.. command, "setup-jellyfin-enhanced"]);
+            if (enhanced.ExitCode == 10 && (await model.Docker.ComposeAsync("restart", "jellyfin")).ExitCode == 0)
+            {
+                enhanced = await model.Docker.ComposeAsync([.. command, "configure-jellyfin-enhanced"]);
+            }
+            if (enhanced.ExitCode != 0)
+            {
+                Console.Error.WriteLine("Optional Jellyfin Enhanced setup did not complete.");
+            }
+        }
+    }
+
+    internal async Task<DeploymentModel> RenderAsync()
+    {
+        var rendered = await docker.RequireAsync("Could not render the Compose project.",
+            ["compose", "--profile", "*", "config", "--format", "json", "--no-path-resolution"], capture: true);
+        var config = JsonNode.Parse(rendered)!.AsObject();
+        var mounts = await InspectMountsAsync(Environment.MachineName);
+        if (!mounts.TryGetValue("/installation", out var hostRoot))
+        {
+            throw new InvalidOperationException("The updater cannot locate its installation bind mount on the Docker host.");
+        }
+
+        foreach (var (service, spec) in config["services"]!.AsObject())
+        {
+            token.ThrowIfCancellationRequested();
+            if (spec?["volumes"] is not JsonArray volumes)
+            {
+                continue;
+            }
+
+            Dictionary<string, string>? existing = null;
+            foreach (var volume in volumes)
+            {
+                if (volume?["type"]?.GetValue<string>() != "bind")
+                {
+                    continue;
+                }
+
+                var source = volume["source"]!.GetValue<string>();
+                if (source.StartsWith("./", StringComparison.Ordinal))
+                {
+                    volume["source"] = HostPath(hostRoot, source.Replace("$$", "$")).Replace("$", "$$");
+                }
+                else
+                {
+                    if (existing is null)
+                    {
+                        var id = await docker.RequireAsync("Could not locate existing media mounts.",
+                            ["compose", "--profile", "*", "ps", "--all", "-q", service], capture: true);
+                        existing = id.Trim().Length != 0 ? await InspectMountsAsync(id.Trim()) : [];
+                    }
+                    var target = volume["target"]!.GetValue<string>();
+                    volume["source"] = existing.TryGetValue(target, out var mounted)
+                        ? mounted.Replace("$", "$$")
+                        : throw new InvalidOperationException($"Start {service} from the host once to resolve its external mount at {target}.");
+                }
+            }
+        }
+        return await DeploymentModel.CreateAsync(config, docker);
+    }
+
+    internal static string HostPath(string hostRoot, string relative)
+    {
+        if (!relative.StartsWith("./", StringComparison.Ordinal) || relative[2..].Split('/').Any(part => part is ".." or ".") ||
+            relative.Contains('\\') || relative.Contains(':'))
+        {
+            throw new InvalidOperationException($"Invalid relative Compose bind mount: {relative}.");
+        }
+        return hostRoot.TrimEnd('/', '\\') + "/" + relative[2..];
+    }
+
+    private async Task<Dictionary<string, string>> InspectMountsAsync(string container)
+    {
+        var json = await docker.RequireAsync("Could not read runtime mounts.",
+            ["inspect", "--format", "{{json .Mounts}}", container], capture: true);
+        return JsonNode.Parse(json)!.AsArray()
+            .Where(mount => mount?["Type"]?.GetValue<string>() == "bind")
+            .ToDictionary(mount => mount!["Destination"]!.GetValue<string>(), mount => mount!["Source"]!.GetValue<string>());
+    }
+
+    [GeneratedRegex(@"temporary password is provided for this session:\s*(\S+)")]
+    private static partial Regex TemporaryPassword();
+}
+
+internal sealed class DeploymentModel(JsonObject configuration, DockerCli docker, string directory) : IDisposable
+{
+    internal JsonObject Configuration { get; } = configuration;
+    internal DockerCli Docker { get; } = docker;
+
+    internal static async Task<DeploymentModel> CreateAsync(JsonObject config, DockerCli docker)
+    {
+        var directory = Directory.CreateTempSubdirectory("compose-release-");
+        try
+        {
+            var model = Path.Combine(directory.FullName, "compose.json");
+            // docker compose config already escapes interpolated dollar signs for reuse.
+            await InstallationFiles.WriteAsync(model, config.ToJsonString(), privateFile: true);
+            return new DeploymentModel(config, docker.WithModel(model), directory.FullName);
+        }
+        catch
+        {
+            directory.Delete(recursive: true);
+            throw;
+        }
+    }
+
+    public void Dispose() => Directory.Delete(directory, recursive: true);
+}

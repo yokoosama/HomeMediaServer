@@ -98,7 +98,7 @@ services:
       volume: {}
     - type: "bind"
       target: "/data/torrents"
-      source: "${MEDIA_ROOT:-D:/dem0n/media}/torrents"
+      source: "${MEDIA_ROOT:-./media}/torrents"
       bind:
         create_host_path: false
     restart: "unless-stopped"
@@ -130,7 +130,7 @@ services:
       volume: {}
     - type: "bind"
       target: "/data"
-      source: "${MEDIA_ROOT:-D:/dem0n/media}"
+      source: "${MEDIA_ROOT:-./media}"
       bind:
         create_host_path: false
     restart: "unless-stopped"
@@ -149,7 +149,7 @@ services:
       volume: {}
     - type: "bind"
       target: "/data"
-      source: "${MEDIA_ROOT:-D:/dem0n/media}"
+      source: "${MEDIA_ROOT:-./media}"
       bind:
         create_host_path: false
     restart: "unless-stopped"
@@ -208,19 +208,19 @@ services:
       volume: {}
     - type: "bind"
       target: "/library/movies"
-      source: "${MEDIA_ROOT:-D:/dem0n/media}/movies"
+      source: "${MEDIA_ROOT:-./media}/movies"
       read_only: true
       bind:
         create_host_path: false
     - type: "bind"
       target: "/library/anime"
-      source: "${MEDIA_ROOT:-D:/dem0n/media}/anime"
+      source: "${MEDIA_ROOT:-./media}/anime"
       read_only: true
       bind:
         create_host_path: false
     - type: "bind"
       target: "/library/tvshows"
-      source: "${MEDIA_ROOT:-D:/dem0n/media}/tvshows"
+      source: "${MEDIA_ROOT:-./media}/tvshows"
       read_only: true
       bind:
         create_host_path: false
