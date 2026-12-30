@@ -96,8 +96,6 @@ services:
     image: "ghcr.io/thephaseless/byparr:3.1.1"
     restart: "unless-stopped"
     shm_size: "1gb"
-    profiles:
-    - "byparr"
     tmpfs:
     - "/tmp:exec,mode=1777,size=1G"
   qbittorrent:
