@@ -103,6 +103,38 @@ public sealed class SetupTests : IDisposable
     }
 
     [Fact]
+    public void ArrUsesTheConfiguredApiBaseAndAddsOnlyMissingRoots()
+    {
+        var config = Directory.CreateDirectory(Path.Combine(root, "radarr"));
+        File.WriteAllText(Path.Combine(config.FullName, "config.xml"),
+            "<Config><ApiKey>fixture-key</ApiKey><UrlBase>/media/</UrlBase></Config>");
+        var added = new List<string>();
+        using var http = MediaApi.NewClient(new Handler(request =>
+        {
+            Assert.Equal("radarr", request.RequestUri!.Host);
+            Assert.Equal("fixture-key", request.Headers.GetValues("X-Api-Key").Single());
+            return (request.Method.Method, request.RequestUri.AbsolutePath) switch
+            {
+                ("GET", "/media/api/v3/system/status") => "{}",
+                ("GET", "/media/api/v3/rootfolder") => """[{"path":"/data/movies/"}]""",
+                ("POST", "/media/api/v3/rootfolder") => AddRoot(request),
+                _ => throw new InvalidOperationException(request.RequestUri.AbsolutePath)
+            };
+        }));
+
+        var arr = new Arr(new MediaApi(http), root, "radarr", 7878, "v3");
+        arr.AddRoot("/data/movies");
+        arr.AddRoot("/data/anime");
+        Assert.Equal("/data/anime", Assert.Single(added));
+
+        string AddRoot(HttpRequestMessage request)
+        {
+            added.Add(JsonNode.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult()).Text("path"));
+            return "{}";
+        }
+    }
+
+    [Fact]
     public void ProviderUpdatesExistingFieldsWithoutLosingUnrelatedSettings()
     {
         var provider = JsonNode.Parse("""{"fields":[{"name":"Host","value":"old"},{"name":"Port","value":12}]}""")!.AsObject();

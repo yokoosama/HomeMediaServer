@@ -18,7 +18,8 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$install/.media-server-update/public"
-UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$root/docker-compose.yml"   --env-file /dev/null config --format json |
+UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$root/docker-compose.yml" \
+  --env-file /dev/null config --format json |
   jq --arg worker "$1" --arg server "$2" '
     {services: {
       updater: (.services.updater | del(.build) | .image = $server | .ports = [{target: 8090, host_ip: "127.0.0.1"}]),
@@ -32,13 +33,15 @@ for attempt in {1..20}; do
   password=$("${compose[@]}" exec -T updater cat /queue/updater-password 2>/dev/null || true)
   if [[ -n "$password" ]]; then
     request=$(jq -nc --arg password "$password" '{password:$password, action:"list-backups"}')
-    if curl --silent --fail --max-time 2 -H 'Content-Type: application/json'       --data "$request" "http://$address/api/update" | jq -e '. == {backups: []}' >/dev/null; then
+    if curl --silent --fail --max-time 2 -H 'Content-Type: application/json' \
+      --data "$request" "http://$address/api/update" | jq -e '. == {backups: []}' >/dev/null; then
       break
     fi
   fi
   if [[ "$attempt" == 20 ]]; then exit 1; fi
   sleep 1
 done
-bad_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}'   -H 'Content-Type: application/json' --data '{"password":"incorrect","action":"update"}' "http://$address/api/update")
+bad_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' --data '{"password":"incorrect","action":"update"}' "http://$address/api/update")
 test "$bad_status" = 403
 test ! -f "$install/.env"
