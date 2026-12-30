@@ -54,7 +54,7 @@ docker compose run --rm --no-deps -T setup
 
 ## Если нужны запросы и загрузки через Seerr
 
-Чтобы смотреть свои файлы в Jellyfin, достаточно быстрого запуска. Для автоматического поиска через RuTracker добавь в `.env` данные своего аккаунта и выполни `docker compose run --rm --no-deps -T setup`:
+Чтобы смотреть свои файлы в Jellyfin, достаточно быстрого запуска. Для автоматического поиска через RuTracker запусти `docker compose up -d byparr`, добавь в `.env` данные своего аккаунта и выполни `docker compose run --rm --no-deps -T setup`:
 
 ```dotenv
 RUTRACKER_USERNAME=
@@ -117,7 +117,7 @@ Radarr и Sonarr импортируют завершённые загрузки 
 
 ### Резервная копия Jellyfin
 
-На дашборде введи `UPDATER_PASSWORD` из `.env` и нажми **Создать резервную копию Jellyfin**. Скрипт вызывает встроенный API Jellyfin и копирует готовый ZIP в папку `.jellyfin-backups` рядом с Compose на Windows-сервере. Папка исключена из Git. Оригинал архива также доступен в панели управления Jellyfin в разделе резервных копий.
+На дашборде введи `UPDATER_PASSWORD` из `.env` и нажми **Создать резервную копию Jellyfin**. Скрипт вызывает встроенный API Jellyfin и копирует готовый ZIP в папку `.jellyfin-backups` рядом с Compose на сервере. Папка исключена из Git. Оригинал архива также доступен в панели управления Jellyfin в разделе резервных копий.
 
 Резервная копия включает базу Jellyfin с пользователями, историей и коллекциями. Извлечённые субтитры, изображения перемотки и каталог метаданных отключены. Кнопка **Экспортировать настройки Jellyfin** по-прежнему сохраняет настройки в `config/jellyfin`. При ошибке создания архива смотри `.media-server-update/backup.log`.
 
@@ -129,7 +129,7 @@ Radarr и Sonarr импортируют завершённые загрузки 
 
 Если дашборд недоступен, восстанови ZIP через панель Jellyfin.
 
-1. Скопируй ZIP на Windows-сервер в папку `.jellyfin-backups` рядом с `docker-compose.yml`. Проверь, что `MEDIA_ROOT` в `.env` указывает на папку с твоими фильмами, сериалами и аниме. Выполни `docker compose up -d --wait` и дождись готовности Jellyfin.
+1. Скопируй ZIP на сервер в папку `.jellyfin-backups` рядом с `docker-compose.yml`. Проверь, что `MEDIA_ROOT` в `.env` указывает на папку с твоими фильмами, сериалами и аниме. Выполни `docker compose up -d --wait` и дождись готовности Jellyfin.
 2. Открой PowerShell в папке проекта. В первой строке подставь точное имя своего ZIP и выполни команды. Архив распаковывать не нужно.
 
    ```powershell
@@ -161,7 +161,7 @@ PUBLIC_HOST=192.168.1.50
 
 Начни с кнопки **Test** у нужного индексатора в Prowlarr. Если тест проходит, менять прокси смысла нет. Если FlareSolverr стабильно падает на конкретном индексаторе с ошибкой Cloudflare, есть смысл отдельно проверить **Byparr** на том же индексаторе. Он поддерживает интерфейс, который Prowlarr использует для FlareSolverr. Результат зависит от индексатора, поэтому решай по результатам теста и реального поиска. [Релизы Byparr](https://github.com/ThePhaseless/Byparr/releases) · [Настройки прокси Prowlarr](https://wiki.servarr.com/prowlarr/settings#indexer-proxies)
 
-Скрипт запускает FlareSolverr вместе со стеком, а Byparr отдельным шагом. Если Byparr не скачался или не запустился, Jellyfin продолжит запуск. Для отдельного запуска Byparr вручную выполни `docker compose up -d byparr`. В Prowlarr открой **Settings → Indexers → Indexer Proxies** и выбери тип **FlareSolverr**. Для FlareSolverr укажи `http://flaresolverr:8191`, для Byparr — `http://byparr:8191`. Если добавляешь оба, задай разные теги, например `flaresolverr` и `byparr`. Назначь индексатору тег выбранного прокси и повтори **Test**. Для просмотра локальной медиатеки этот шаг можно пропустить. [Документация Prowlarr](https://wiki.servarr.com/prowlarr/settings#indexer-proxies)
+FlareSolverr запускается вместе со стеком. Чтобы включить Byparr, выполни `docker compose up -d byparr`. В Prowlarr открой **Settings → Indexers → Indexer Proxies** и выбери тип **FlareSolverr**. Для FlareSolverr укажи `http://flaresolverr:8191`, для Byparr — `http://byparr:8191`. Если добавляешь оба, задай разные теги, например `flaresolverr` и `byparr`. Назначь индексатору тег выбранного прокси и повтори **Test**. Для просмотра локальной медиатеки этот шаг можно пропустить. [Документация Prowlarr](https://wiki.servarr.com/prowlarr/settings#indexer-proxies)
 
 ## Если что-то пошло не так
 
