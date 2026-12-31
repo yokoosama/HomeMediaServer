@@ -51,6 +51,9 @@ internal static class ComposeMountOptions
                 { "target", "/var/run/docker.sock" }
             }));
 
+        // Reuse Sonarr's host library mount. Bazarr's own /config takes precedence.
+        ((YamlMappingNode)services["bazarr"]).Add("volumes_from", new YamlSequenceNode("sonarr"));
+
         root.Add("include", new YamlSequenceNode(new YamlMappingNode
         {
             { "path", "./src/Monitoring/compose.yml" },

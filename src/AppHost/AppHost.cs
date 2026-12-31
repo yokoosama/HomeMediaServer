@@ -42,10 +42,7 @@ AddBuilt("updater", "Server", service =>
     [
         Bind("./.media-server-update", "/queue"),
         Named("radarr", "/media-config/radarr", readOnly: true),
-        Named("sonarr", "/media-config/sonarr", readOnly: true),
-        Bind(media + "/movies", "/media-library/movies", readOnly: true),
-        Bind(media + "/tvshows", "/media-library/tvshows", readOnly: true),
-        Bind(media + "/anime", "/media-library/anime", readOnly: true)
+        Named("sonarr", "/media-config/sonarr", readOnly: true)
     ];
     service.Environment["DOTNET_EnableDiagnostics"] = "0";
     service.ReadOnly = true;
@@ -108,7 +105,7 @@ Add("bazarr", "lscr.io/linuxserver/bazarr:v1.6.3-ls379", service =>
 {
     LinuxServerEnvironment(service);
     service.Ports = [Port(Variable("BAZARR_BIND_IP", "127.0.0.1"), "BAZARR_PORT", 6767, 6767)];
-    service.Volumes = [Named("bazarr", "/config"), Bind(media, "/data")];
+    service.Volumes = [Named("bazarr", "/config")];
 });
 
 Add("jellyseerr", "ghcr.io/seerr-team/seerr:v3.5.2", service =>

@@ -15,7 +15,7 @@ builder.Services.AddHttpClient("media-activity", client => client.Timeout = Time
     });
 builder.Services.AddSingleton(services => new MediaActivity(
     services.GetRequiredService<IHttpClientFactory>().CreateClient("media-activity"),
-    "/media-config", "/media-library",
+    "/media-config",
     builder.Configuration["QBITTORRENT_USER"] ?? "admin",
     builder.Configuration["QBITTORRENT_PASSWORD"] ?? "",
     new JellyfinDashboard(services.GetRequiredService<IHttpClientFactory>().CreateClient("media-activity"),

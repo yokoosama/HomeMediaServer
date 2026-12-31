@@ -8,7 +8,7 @@ internal sealed record Source<T>(string Status, T? Data = default);
 internal sealed record ImportJob(string Title, string? Status, string? ImportState, string? Severity, string[] Reasons);
 internal sealed record ImportQueue(int Total, ImportJob[] Items);
 internal sealed record ImportFile(string Title, DateTimeOffset Date, string? LibraryPath);
-internal sealed record ArrActivity(Source<ImportQueue> Queue, Source<ImportFile[]> History);
+internal sealed record ArrActivity(Source<ImportQueue> Queue, Source<ImportFile[]> History, Source<Dictionary<string, DiskSpace>> Disk);
 internal sealed record ArrStatus(Source<ImportQueue> Queue, string HistoryStatus);
 internal sealed record RecentImport(string Service, string Title, DateTimeOffset Date, bool InJellyfin);
 internal sealed record TorrentJob(string Name, double Progress, string? State, long Speed);
@@ -16,7 +16,7 @@ internal sealed record DiskSpace(long FreeBytes, long TotalBytes);
 internal sealed record MediaSnapshot(DateTimeOffset CheckedAt, ArrStatus Radarr, ArrStatus Sonarr,
     Source<TorrentJob[]> Qbittorrent, string Jellyfin, RecentImport[] Imports, Dictionary<string, Source<DiskSpace>> Disk);
 
-internal sealed class MediaActivity(HttpClient http, string configRoot, string mediaRoot,
+internal sealed class MediaActivity(HttpClient http, string configRoot,
     string torrentUser, string torrentPassword, JellyfinDashboard jellyfinDashboard) : BackgroundService
 {
     private static readonly Uri TorrentUrl = new("http://qbittorrent:5080");
@@ -41,11 +41,12 @@ internal sealed class MediaActivity(HttpClient http, string configRoot, string m
         var sonarrTask = ReadArr("sonarr", 8989, "includeUnknownSeriesItems", 3, token);
         var torrentTask = ReadTorrents(token);
         var libraryTask = ReadJellyfin(token);
-        var disk = Libraries.ToDictionary(folder => folder, ReadDisk);
 
         var radarr = await radarrTask;
         var sonarr = await sonarrTask;
         var jellyfin = await libraryTask;
+        var disk = Libraries.ToDictionary(folder => folder,
+            folder => FindDisk(folder == "movies" ? radarr.Disk.Data : sonarr.Disk.Data, "/data/" + folder));
         var imports = new[] { (Name: "Radarr", Activity: radarr), (Name: "Sonarr", Activity: sonarr) }
             .SelectMany(service => (service.Activity.History.Data ?? []).Select(file =>
                 new RecentImport(service.Name, file.Title, file.Date,
@@ -71,7 +72,7 @@ internal sealed class MediaActivity(HttpClient http, string configRoot, string m
             key = null;
         }
         if (string.IsNullOrWhiteSpace(key))
-            return new(new("unavailable"), new("unavailable"));
+            return new(new("unavailable"), new("unavailable"), new("unavailable"));
 
         var address = $"http://{name}:{port}/api/v3";
         var queue = Read<ImportQueue>(async () =>
@@ -104,7 +105,15 @@ internal sealed class MediaActivity(HttpClient http, string configRoot, string m
                         : null))
                 .ToArray();
         }, token);
-        return new(await queue, await history);
+        var disk = Read(async () =>
+        {
+            var response = await Get($"{address}/diskspace", "X-Api-Key", key, token);
+            return response.EnumerateArray()
+                .Where(entry => Field(entry, "path") is { Length: > 0 })
+                .ToDictionary(entry => Field(entry, "path")!.TrimEnd('/'), entry =>
+                    new DiskSpace(entry.GetProperty("freeSpace").GetInt64(), entry.GetProperty("totalSpace").GetInt64()));
+        }, token);
+        return new(await queue, await history, await disk);
     }
 
     internal static ImportJob ParseQueueItem(JsonElement record)
@@ -191,20 +200,16 @@ internal sealed class MediaActivity(HttpClient http, string configRoot, string m
             .Where(item => item.Progress < 1).ToArray();
     }
 
-    private Source<DiskSpace> ReadDisk(string folder)
+    private static Source<DiskSpace> FindDisk(Dictionary<string, DiskSpace>? disks, string path)
     {
-        var path = Path.Combine(mediaRoot, folder);
-        try
+        // Only use entries under /data. The container's root filesystem is unrelated.
+        for (var candidate = path; candidate.StartsWith("/data", StringComparison.Ordinal);
+             candidate = candidate[..candidate.LastIndexOf('/')])
         {
-            if (!Directory.Exists(path))
-                return new("unavailable");
-            var drive = new DriveInfo(path);
-            return new("online", new(drive.AvailableFreeSpace, drive.TotalSize));
+            if (disks?.TryGetValue(candidate, out var disk) == true)
+                return new("online", disk);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return new("unavailable");
-        }
+        return new("unavailable");
     }
 
     private async Task<JsonElement> Get(string url, string header, string key, CancellationToken token)

@@ -34,15 +34,14 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         var bazarr = Assert.IsType<JsonObject>(services["bazarr"]);
         Assert.Null(bazarr["profiles"]);
         var mounts = bazarr["volumes"]!.AsArray();
-        var library = Assert.Single(mounts, mount => mount!["target"]!.GetValue<string>() == "/data")!;
-        foreach (var name in new[] { "radarr", "sonarr" })
-        {
-            var arrLibrary = Assert.Single(services[name]!["volumes"]!.AsArray(),
-                mount => mount!["target"]!.GetValue<string>() == "/data");
-            Assert.True(JsonNode.DeepEquals(arrLibrary, library));
-        }
-        Assert.Contains(mounts, mount => mount!["target"]!.GetValue<string>() == "/config" &&
-            mount["source"]!.GetValue<string>() == "bazarr-config");
+        Assert.Equal("sonarr", Assert.Single(bazarr["volumes_from"]!.AsArray())!.GetValue<string>());
+        var bazarrConfig = Assert.Single(mounts)!;
+        Assert.Equal("/config", bazarrConfig["target"]!.GetValue<string>());
+        Assert.Equal("bazarr-config", bazarrConfig["source"]!.GetValue<string>());
+        var sonarrLibrary = Assert.Single(services["sonarr"]!["volumes"]!.AsArray(),
+            mount => mount!["target"]!.GetValue<string>() == "/data")!;
+        Assert.Equal("E:/Home Media/Test Library", sonarrLibrary["source"]!.GetValue<string>());
+        Assert.False(sonarrLibrary["read_only"]?.GetValue<bool>() ?? false);
         Assert.Equal("media-stack_bazarr-config", model["volumes"]!["bazarr-config"]!["name"]!.GetValue<string>());
 
         var port = Assert.Single(bazarr["ports"]!.AsArray())!;
@@ -112,6 +111,35 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
                 mount => mount!["type"]!.GetValue<string>() == "bind");
         }
         Assert.Equal("/var/run/docker.sock", model["configs"]!["docker-api-socket"]!["file"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task AbsoluteMediaRootUsesOnlyExternalMountTargetsPresentInV140()
+    {
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: true,
+            noPathResolution: true);
+        var services = model["services"]!.AsObject();
+        var legacyTargets = new Dictionary<string, string[]>
+        {
+            ["jellyfin"] = ["/library/anime", "/library/movies", "/library/tvshows"],
+            ["qbittorrent"] = ["/data/torrents"],
+            ["radarr"] = ["/data"],
+            ["sonarr"] = ["/data"]
+        };
+        foreach (var (name, spec) in services)
+        {
+            // The active worker removes its own service from the deployment model.
+            if (name == "release-worker" || spec?["volumes"] is not JsonArray mounts)
+                continue;
+
+            foreach (var mount in mounts.Where(mount => mount?["type"]?.GetValue<string>() == "bind"))
+            {
+                if (mount!["source"]!.GetValue<string>().StartsWith("./", StringComparison.Ordinal))
+                    continue;
+
+                Assert.Contains(mount["target"]!.GetValue<string>(), legacyTargets.GetValueOrDefault(name) ?? []);
+            }
+        }
     }
 
     [Fact]
