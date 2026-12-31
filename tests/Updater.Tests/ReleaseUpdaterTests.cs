@@ -19,7 +19,15 @@ public sealed class ReleaseUpdaterTests : IDisposable
     public async Task InstallsTheFullComposeArchiveAndKeepsLocalData()
     {
         PrepareInstallation();
-        using var http = CreateHttp(MakeArchive(Files()));
+        var files = Files();
+        foreach (var directory in new[] { "src/", "src/Updater/", "src/Setup/", "src/Server/", "src/AppHost/",
+            "config/", "config/jellyfin/", "dashboard/", "media/", "media/movies/",
+            ".media-server-update/", ".media-server-update/public/" })
+        {
+            files.Add(directory, "");
+        }
+
+        using var http = CreateHttp(MakeArchive(files));
         var worker = new ReleaseWorker(root, new DockerCli(root, default), default);
         var applied = await worker.ApplyLatestAsync(new ReleaseClient(http), (path, _) =>
         {

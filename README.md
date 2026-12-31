@@ -49,6 +49,22 @@ docker compose -f compose.updater.yml --profile updater down
 2. Выполни `docker compose up -d --build` в той же папке. Compose использует существующие тома проекта `media-stack`.
 3. Открой дашборд и проверь состояние обновлятора. Следующие релизы можно устанавливать по кнопке.
 
+Если дашборд уже показывает v1.3.0, но при переходе на v1.3.1 в логах есть `Release archive contains an unexpected directory`, проверь, что контекст сборки `release-worker` в твоём `docker-compose.yml` равен `./src/Updater`. Из той же папки пересобери и пересоздай контейнер, затем повтори обновление с дашборда:
+
+```sh
+docker compose up -d --no-deps --build --force-recreate release-worker
+```
+
+Ошибка `Release archive contains an unexpected directory` в логах старого `release-worker` означает, что он отклонил архив с новой папкой `src/`. Если в установке уже есть папка `Worker` и установлен Git, можно сохранить обновление с дашборда. Скачай [патч для старого обновлятора](docs/legacy-updater-v1.3.patch) и выполни в папке установки:
+
+```sh
+git apply --check legacy-updater-v1.3.patch
+git apply legacy-updater-v1.3.patch
+docker compose up -d --no-deps --build release-worker
+```
+
+Если проверка патча завершится ошибкой, используй описанную выше ручную установку. После успешного применения патча запусти обновление с дашборда. Когда появится новый тег, повтори команду Docker, чтобы пересобрать `release-worker` из нового релиза.
+
 Если переходишь с нативного лаунчера, перед распаковкой останови его фоновый процесс.
 
 ## Где лежат фильмы и пароли
