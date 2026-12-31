@@ -14,7 +14,6 @@ public sealed class MediaActivityTests : IDisposable
     {
         WriteConfig("radarr");
         WriteConfig("sonarr");
-        Directory.CreateDirectory(Path.Combine(root.FullName, "movies"));
         var imported = false;
         var indexed = false;
         var ready = false;
@@ -66,6 +65,12 @@ public sealed class MediaActivityTests : IDisposable
             Assert.Equal("private-arr-key", request.Headers.GetValues("X-Api-Key").Single());
             if (uri.Host == "sonarr")
                 return new(HttpStatusCode.ServiceUnavailable);
+            if (uri.AbsolutePath.EndsWith("/diskspace"))
+                return Json("""
+                    [{"path":"/","freeSpace":1,"totalSpace":2},
+                     {"path":"/data","freeSpace":10,"totalSpace":20},
+                     {"path":"/data/movies","freeSpace":100,"totalSpace":200}]
+                    """);
             if (uri.AbsolutePath.EndsWith("/history"))
             {
                 Assert.Contains("eventType=2", uri.Query);
@@ -86,7 +91,7 @@ public sealed class MediaActivityTests : IDisposable
                   "messages":["No files are eligible for import","See https://service.test/?apikey=secret"]}]}]}
                   """);
         }));
-        using var activity = new MediaActivity(http, root.FullName, root.FullName, "admin", "", new(http, "admin", "private-password"));
+        using var activity = new MediaActivity(http, root.FullName, "admin", "", new(http, "admin", "private-password"));
 
         var delayed = await activity.Poll(default);
         var job = Assert.Single(delayed.Radarr.Queue.Data!.Items);
@@ -99,7 +104,7 @@ public sealed class MediaActivityTests : IDisposable
         Assert.Equal("unavailable", delayed.Sonarr.Queue.Status);
         Assert.Equal("unavailable", delayed.Sonarr.HistoryStatus);
         Assert.Equal("unconfigured", delayed.Qbittorrent.Status);
-        Assert.True(delayed.Disk["movies"].Data!.TotalBytes > 0);
+        Assert.Equal(new DiskSpace(100, 200), delayed.Disk["movies"].Data);
         Assert.Equal("unavailable", delayed.Disk["anime"].Status);
 
         Assert.Equal("unavailable", delayed.Jellyfin);
@@ -119,7 +124,7 @@ public sealed class MediaActivityTests : IDisposable
         Assert.Equal(1, logins);
         Assert.Equal(1, logouts);
 
-        using var restarted = new MediaActivity(http, root.FullName, root.FullName, "admin", "", new(http, "admin", "private-password"));
+        using var restarted = new MediaActivity(http, root.FullName, "admin", "", new(http, "admin", "private-password"));
         var afterRestart = await restarted.Poll(default);
         Assert.True(Assert.Single(afterRestart.Imports).InJellyfin);
         Assert.Equal(2, logins);
@@ -156,7 +161,7 @@ public sealed class MediaActivityTests : IDisposable
                        """)
                 : new(HttpStatusCode.Forbidden);
         }));
-        using var activity = new MediaActivity(http, root.FullName, root.FullName, "admin", "private-password", new(http, "admin", ""));
+        using var activity = new MediaActivity(http, root.FullName, "admin", "private-password", new(http, "admin", ""));
 
         var snapshot = await activity.Poll(default);
         Assert.Equal("online", snapshot.Qbittorrent.Status);
