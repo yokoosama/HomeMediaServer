@@ -8,6 +8,7 @@ Radarr ищет и импортирует фильмы. Открой [веб-и�
 | `PUID`, `PGID`, `TZ` | Пользователь, группа и часовой пояс. См. [общие параметры](../installation.md#медиатека). |
 | `ARR_ADMIN_USERNAME`, `ARR_ADMIN_PASSWORD` | Данные для первой настройки формы входа. Пустые значения берутся из `JELLYFIN_ADMIN_USER` и `JELLYFIN_ADMIN_PASSWORD`. При пустом итоговом пароле настройка входа пропускается. |
 | `SEERR_RADARR_PROFILE` | Профиль качества для новых запросов из [Seerr](seerr.md). |
+| `TV_VIDEO_FORMATS`, `TV_AUDIO_FORMATS` | [Предпочтения форматов для телевизора](setup.md#форматы-для-телевизора). |
 
 Compose монтирует `MEDIA_ROOT` в `/data` и хранит настройки в томе `radarr-config` под `/config`. Setup добавляет корневые каталоги `/data/movies`. Если задан `QBITTORRENT_PASSWORD`, setup подключает клиент `qbittorrent:5080` с категорией `radarr` и регистрирует приложение в [Prowlarr](prowlarr.md) с полной синхронизацией.
 

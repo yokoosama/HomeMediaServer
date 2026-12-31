@@ -167,6 +167,10 @@ AddBuilt("setup", "Setup", service =>
         service.Environment[name] = Variable(name, value);
     }
 
+    // Compose must preserve explicitly empty lists.
+    foreach (var name in new[] { "TV_VIDEO_FORMATS", "TV_AUDIO_FORMATS" })
+        service.Environment[name] = "${" + name + "-__all__}";
+
     service.Volumes =
     [
         Bind("./config/jellyfin", "/desired/jellyfin", readOnly: true),
