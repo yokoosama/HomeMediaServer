@@ -5,47 +5,114 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Медиасервер</title>
   <style>
-    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101520; color: #eef4ff; }
-    main { max-width: 62rem; margin: auto; padding: 3rem 1.25rem; }
+    :root {
+      color-scheme: dark;
+      font-family: system-ui, sans-serif;
+      background: #101520;
+      color: #eef4ff;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; }
+    main { max-width: 67rem; margin: auto; padding: clamp(1.5rem, 5vw, 4rem) 1rem; }
+    header { padding-bottom: 1.5rem; border-bottom: 1px solid #35445c; }
     h1 { font-size: clamp(2rem, 6vw, 3.5rem); margin: 0; }
-    #version { color: #bbcae0; margin: .55rem 0 1.5rem; }
-    nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: .85rem; }
-    a { position: relative; display: grid; gap: .4rem; padding: 1.15rem 2.5rem 1.15rem 1.15rem; background: #1b2537; border: 1px solid #35445c; border-radius: .8rem; color: inherit; text-decoration: none; }
-    a:hover, a:focus-visible { background: #283750; outline: 2px solid #80d8ea; }
-    span { color: #bbcae0; }
-    .health-dot { position: absolute; inset: 1.45rem 1.15rem auto auto; width: .65rem; height: .65rem; border-radius: 50%; background: #8d99ad; }
-    .health-dot[data-state="online"] { background: #4ade80; }
-    .health-dot[data-state="offline"] { background: #fb7185; }
-    section { margin-top: 2rem; }
-    form { display: flex; flex-wrap: wrap; gap: .6rem; }
-    input, select, button { font: inherit; padding: .65rem .85rem; border: 1px solid #35445c; border-radius: .55rem; }
-    input, select { background: #1b2537; color: inherit; }
-    button { background: #80d8ea; color: #101520; cursor: pointer; }
+    h2 { font-size: 1.25rem; margin: 0 0 .85rem; }
+    #version { color: #bbcae0; margin: .55rem 0 0; overflow-wrap: anywhere; }
+    .group { margin-top: 1.75rem; }
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+      gap: .75rem;
+    }
+    .card {
+      display: grid;
+      align-content: start;
+      gap: .3rem;
+      padding: 1rem;
+      background: #192335;
+      border: 1px solid #35445c;
+      border-radius: .85rem;
+      color: inherit;
+      text-decoration: none;
+    }
+    .primary .card { background: #1d3044; padding: 1.25rem; }
+    .primary strong { font-size: 1.35rem; }
+    @media (max-width: 29rem) {
+      .secondary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+      .secondary .card { padding: .7rem; font-size: .9rem; }
+      .secondary .card > span:not(.health) { font-size: .85rem; }
+    }
+    .card:hover { border-color: #80d8ea; }
+    :focus-visible { outline: 2px solid #80d8ea; outline-offset: 3px; }
+    .card span, output { color: #bbcae0; }
+    .health { display: flex; align-items: center; gap: .45rem; margin-top: .35rem; font-size: .82rem; }
+    .health::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: #8d99ad; }
+    .health[data-state="online"]::before { background: #4ade80; }
+    .health[data-state="offline"]::before { background: #fb7185; }
+    #updater { padding: clamp(1rem, 3vw, 1.5rem); background: #192335; border: 1px solid #35445c; border-radius: .85rem; }
+    form, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
+    form { align-items: stretch; flex-direction: column; }
+    fieldset { margin: 0; padding: .8rem 0 0; border: 0; border-top: 1px solid #35445c; min-inline-size: 0; }
+    #restore-actions { margin-top: .75rem; }
+    legend { padding: 0 .55rem 0 0; }
+    label { display: grid; gap: .35rem; width: min(100%, 20rem); }
+    input, select, button { font: inherit; padding: .65rem .85rem; border: 1px solid #52617a; border-radius: .55rem; max-width: 100%; }
+    input, select, button { background: #24334b; color: inherit; }
+    button { cursor: pointer; }
+    button[value="update"] { background: #80d8ea; color: #101520; border-color: transparent; }
+    button[value="restore"] { border-color: #fb7185; }
     button:disabled { opacity: .65; cursor: default; }
-    output { display: block; margin-top: .75rem; color: #bbcae0; }
+    output { display: block; margin-top: .75rem; overflow-wrap: anywhere; }
   </style>
 </head>
 <body>
   <main>
-    <h1>Медиасервер</h1>
-    <p id="version">Версия пока неизвестна</p>
+    <header>
+      <h1>Медиасервер</h1>
+      <p id="version">Проверяем версию…</p>
+    </header>
     <nav aria-label="Сервисы">
-      <a data-port="${JELLYFIN_PORT}" data-service="jellyfin"><strong>Jellyfin</strong><span>Смотреть медиатеку</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
-      <a data-port="${SEERR_PORT}" data-service="seerr"><strong>Seerr</strong><span>Запросить фильм или сериал</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
-      <a data-port="${QBITTORRENT_PORT}" data-service="qbittorrent"><strong>qBittorrent</strong><span>Загрузки и раздачи</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
-      <a data-port="${RADARR_PORT}" data-service="radarr"><strong>Radarr</strong><span>Фильмы</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
-      <a data-port="${SONARR_PORT}" data-service="sonarr"><strong>Sonarr</strong><span>Сериалы и аниме</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
-      <a data-port="${PROWLARR_PORT}" data-service="prowlarr"><strong>Prowlarr</strong><span>Индексаторы</span><span class="health-dot" role="img" aria-label="Статус проверяется" title="Статус проверяется"></span></a>
+      <section class="group primary" aria-labelledby="watch-title">
+        <h2 id="watch-title">Просмотр и запросы</h2>
+        <div class="cards">
+          <a class="card" data-port="${JELLYFIN_PORT}" data-service="jellyfin"><strong>Jellyfin</strong><span>Смотреть медиатеку</span><span class="health">Проверяем…</span></a>
+          <a class="card" data-port="${SEERR_PORT}" data-service="seerr"><strong>Seerr</strong><span>Запросить фильм или сериал</span><span class="health">Проверяем…</span></a>
+        </div>
+      </section>
+      <section class="group secondary" aria-labelledby="downloads-title">
+        <h2 id="downloads-title">Загрузки и автоматизация</h2>
+        <div class="cards">
+          <a class="card" data-port="${QBITTORRENT_PORT}" data-service="qbittorrent"><strong>qBittorrent</strong><span>Загрузки и раздачи</span><span class="health">Проверяем…</span></a>
+          <a class="card" data-port="${RADARR_PORT}" data-service="radarr"><strong>Radarr</strong><span>Фильмы</span><span class="health">Проверяем…</span></a>
+          <a class="card" data-port="${SONARR_PORT}" data-service="sonarr"><strong>Sonarr</strong><span>Сериалы и аниме</span><span class="health">Проверяем…</span></a>
+          <a class="card" data-port="${PROWLARR_PORT}" data-service="prowlarr"><strong>Prowlarr</strong><span>Индексаторы</span><span class="health">Проверяем…</span></a>
+        </div>
+      </section>
     </nav>
-    <section id="updater" hidden>
-      <form aria-label="Обновление медиасервера">
-        <input type="password" aria-label="Пароль обновления" placeholder="Пароль обновления" required>
-        <button type="submit" value="update">Обновить сервер</button>
-        <button type="submit" value="export" hidden>Экспортировать настройки Jellyfin</button>
-        <button type="submit" value="backup" hidden>Создать резервную копию Jellyfin</button>
-        <button type="submit" value="list-backups" hidden>Выбрать резервную копию</button>
-        <select id="jellyfin-backup" aria-label="Архив Jellyfin" hidden></select>
-        <button type="submit" value="restore" hidden>Восстановить Jellyfin</button>
+    <section class="group" id="updater" aria-labelledby="maintenance-title" hidden>
+      <h2 id="maintenance-title">Обслуживание</h2>
+      <form aria-label="Обслуживание медиасервера">
+        <div class="actions">
+          <label>Пароль обслуживания
+            <input type="password" required>
+          </label>
+          <button type="submit" value="update">Обновить сервер</button>
+        </div>
+        <fieldset id="jellyfin-maintenance" hidden>
+          <legend>Настройки и резервные копии Jellyfin</legend>
+          <div class="actions">
+            <button type="submit" value="export" hidden>Экспортировать настройки</button>
+            <button type="submit" value="backup" hidden>Создать резервную копию</button>
+            <button type="submit" value="list-backups" hidden>Выбрать резервную копию</button>
+          </div>
+          <div class="actions" id="restore-actions" hidden>
+            <label>Архив Jellyfin
+              <select id="jellyfin-backup" disabled></select>
+            </label>
+            <button type="submit" value="restore">Восстановить Jellyfin</button>
+          </div>
+        </fieldset>
       </form>
       <output aria-live="polite"></output>
     </section>
@@ -62,7 +129,7 @@
     async function refreshServiceHealth() {
       await Promise.all([...serviceCards].map(async card => {
         const name = card.dataset.service;
-        const dot = card.querySelector('.health-dot');
+        const dot = card.querySelector('.health');
         let online = false;
         try {
           const response = await fetch('/api/health/' + name, { cache: 'no-store', redirect: 'manual' });
@@ -71,10 +138,9 @@
         } catch {
           // A network error also means the dashboard could not reach the service.
         }
-        const label = online ? 'Сервис отвечает' : 'Сервис недоступен';
+        const label = online ? 'Доступен' : 'Недоступен';
         dot.dataset.state = online ? 'online' : 'offline';
-        dot.title = label;
-        dot.setAttribute('aria-label', label);
+        dot.textContent = label;
       }));
       setTimeout(refreshServiceHealth, 12000);
     }
@@ -152,39 +218,53 @@
       const buttons = updater.querySelectorAll('button[type="submit"]');
       const status = updater.querySelector('output');
       const archives = updater.querySelector('#jellyfin-backup');
-      const restoreButton = updater.querySelector('button[value="restore"]');
+      const maintenance = updater.querySelector('#jellyfin-maintenance');
+      const restoreActions = updater.querySelector('#restore-actions');
+      let archiveMessage;
+      let canRestore = false;
+
+      function showArchives() {
+        restoreActions.hidden = !canRestore || !archives.options.length;
+      }
       let pending = false;
       let previousUpdateState;
 
       function show(result) {
-        status.textContent = result.message;
+        const message = result.message ?? '';
+        if (status.textContent !== message) status.textContent = message;
         const busy = ['queued', 'running', 'offline'].includes(result.state);
         buttons.forEach(button => { button.disabled = busy; });
-        archives.disabled = busy;
+        archives.disabled = busy || restoreActions.hidden;
       }
 
       async function refresh() {
         if (pending) return;
         try {
           const response = await fetch('/api/update', { cache: 'no-store' });
+          if (pending) return;
           if (response.status === 403) {
             updater.hidden = true;
             return;
           }
           if (!response.ok) throw new Error();
           const result = await response.json();
+          if (pending) return;
           updater.hidden = false;
           const actions = result.actions ?? ['update'];
           buttons.forEach(button => {
             const capability = button.value === 'list-backups' ? 'restore' : button.value;
-            button.hidden = !actions.includes(capability) || (button === restoreButton && !archives.options.length);
+            button.hidden = !actions.includes(capability);
           });
-          archives.hidden = restoreButton.hidden;
+          maintenance.hidden = !['export', 'backup', 'restore'].some(action => actions.includes(action));
+          canRestore = actions.includes('restore');
+          showArchives();
           if (result.state === 'succeeded' && previousUpdateState && previousUpdateState !== result.state) {
             showVersions();
           }
           previousUpdateState = result.state;
-          if (!pending) show(result);
+          const busy = ['queued', 'running'].includes(result.state);
+          if (!canRestore || busy) archiveMessage = undefined;
+          show(archiveMessage ? { ...result, message: archiveMessage } : result);
         } catch {
           if (!pending) show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
         }
@@ -199,6 +279,8 @@
         ))) return;
         let keepPassword = false;
         pending = true;
+        archiveMessage = undefined;
+        archives.disabled = true;
         buttons.forEach(button => { button.disabled = true; });
         try {
           const response = await fetch('/api/update', {
@@ -212,9 +294,13 @@
             const result = await response.json();
             archives.replaceChildren(...result.backups.map(name => new Option(name, name)));
             restoreButton.hidden = !archives.options.length;
-            archives.hidden = restoreButton.hidden;
+            maintenance.hidden = !['export', 'backup', 'restore'].some(action => actions.includes(action));
+          canRestore = actions.includes('restore');
+          showArchives();
             keepPassword = Boolean(archives.options.length);
-            show({ message: keepPassword ? 'Выбери ZIP и нажми «Восстановить Jellyfin».' : 'В .jellyfin-backups пока нет резервных копий.' });
+            archiveMessage = keepPassword ? 'Выбери архив и нажми «Восстановить Jellyfin».' : 'Резервных копий пока нет.';
+            show({ message: archiveMessage });
+            if (keepPassword) archives.focus();
           } else {
             const result = await response.json();
             previousUpdateState = result.state;
