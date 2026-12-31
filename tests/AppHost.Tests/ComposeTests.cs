@@ -49,6 +49,14 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         Assert.Equal("127.0.0.1", port["host_ip"]!.GetValue<string>());
         Assert.Equal("16767", port["published"]!.GetValue<string>());
         Assert.Equal("16767", services["dashboard"]!["environment"]!["BAZARR_PORT"]!.GetValue<string>());
+
+        var withSetup = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: true);
+        var setup = withSetup["services"]!["setup"]!;
+        Assert.NotNull(setup["depends_on"]!["bazarr"]);
+        var config = Assert.Single(setup["volumes"]!.AsArray(),
+            mount => mount!["target"]!.GetValue<string>() == "/configs/bazarr")!;
+        Assert.Equal("bazarr-config", config["source"]!.GetValue<string>());
+        Assert.True(config["read_only"]!.GetValue<bool>());
     }
 
     [Fact]

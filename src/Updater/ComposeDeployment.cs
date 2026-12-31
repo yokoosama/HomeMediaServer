@@ -38,7 +38,8 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
 
         var setup = services["setup"]?["environment"];
         var credentials = new[] { "QBITTORRENT_PASSWORD", "JELLYFIN_ADMIN_PASSWORD", "ARR_ADMIN_PASSWORD", "RUTRACKER_USERNAME", "RUTRACKER_PASSWORD" };
-        if (setup is null || credentials.All(key => string.IsNullOrEmpty(setup[key]?.GetValue<string>())))
+        if (setup is null || (!services.ContainsKey("bazarr") &&
+            credentials.All(key => string.IsNullOrEmpty(setup[key]?.GetValue<string>()))))
         {
             return;
         }

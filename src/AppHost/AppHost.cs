@@ -141,7 +141,7 @@ AddBuilt("setup", "Setup", service =>
 {
     service.Restart = null;
     service.Profiles = ["setup"];
-    foreach (var dependency in new[] { "qbittorrent", "radarr", "sonarr", "prowlarr", "jellyseerr", "jellyfin" })
+    foreach (var dependency in new[] { "qbittorrent", "radarr", "sonarr", "prowlarr", "jellyseerr", "jellyfin", "bazarr" })
     {
         service.DependsOn[dependency] = new ServiceDependency { Condition = "service_started" };
     }
@@ -184,6 +184,7 @@ AddBuilt("setup", "Setup", service =>
         new Volume { Name = "/setup-logs", Type = "volume", Source = "setup-logs", Target = "/setup-logs" },
         Named("radarr", "/configs/radarr", readOnly: true),
         Named("sonarr", "/configs/sonarr", readOnly: true),
+        Named("bazarr", "/configs/bazarr", readOnly: true),
         Named("prowlarr", "/configs/prowlarr", readOnly: true),
         Named("jellyseerr", "/configs/seerr", readOnly: true)
     ];

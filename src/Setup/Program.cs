@@ -151,6 +151,8 @@ void Configure()
         foreach (var arr in apps.Append(prowlarr))
             arr.ConfigureLogin(arrUser, arrPassword);
     }
+
+    new Bazarr(api, Path.Combine(configs, "bazarr", "config", "config.yaml")).Configure(apps);
 }
 
 namespace HomeMediaServer.Setup

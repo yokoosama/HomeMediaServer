@@ -15,8 +15,9 @@ Compose передаёт значения из `.env`. В инструкции �
 | [Jellyfin](jellyfin.md) и [Seerr](seerr.md) | Администратор и конфигурация Jellyfin при заданном `JELLYFIN_ADMIN_PASSWORD`, затем настройки связей Seerr. Для плагина Jellyfin Enhanced есть отдельная команда. |
 | [Prowlarr](prowlarr.md) | RuTracker при заданных `RUTRACKER_USERNAME` и `RUTRACKER_PASSWORD`. |
 | Radarr, Sonarr и Prowlarr | Форма входа при наличии итогового пароля из `ARR_ADMIN_PASSWORD` или `JELLYFIN_ADMIN_PASSWORD`. |
+| [Bazarr](bazarr.md) | Подключение Radarr и Sonarr, профиль ru/en, провайдеры без учётных данных и настройки внешних SRT. |
 
-`config/jellyfin` монтируется в `/desired/jellyfin` только для чтения. Из томов Radarr, Sonarr, Prowlarr и Seerr контейнер читает конфигурацию для работы с API. Журнал записывается в том `setup-logs` и доступен в [Grafana](grafana.md) после удаления контейнера.
+`config/jellyfin` монтируется в `/desired/jellyfin` только для чтения. Из томов Radarr, Sonarr, Prowlarr, Seerr и Bazarr контейнер читает конфигурацию для работы с API. Журнал записывается в том `setup-logs` и доступен в [Grafana](grafana.md) после удаления контейнера.
 
 ## Форматы для телевизора
 
