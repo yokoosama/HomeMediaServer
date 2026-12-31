@@ -104,6 +104,13 @@ AddArr("radarr", "7.0.3", 7878, useMedia: true);
 AddArr("sonarr", "4.0.20", 8989, useMedia: true);
 AddArr("prowlarr", "3.1.0", 9696, useMedia: false);
 
+Add("bazarr", "lscr.io/linuxserver/bazarr:v1.6.3-ls379", service =>
+{
+    LinuxServerEnvironment(service);
+    service.Ports = [Port(Variable("BAZARR_BIND_IP", "127.0.0.1"), "BAZARR_PORT", 6767, 6767)];
+    service.Volumes = [Named("bazarr", "/config"), Bind(media, "/data")];
+});
+
 Add("jellyseerr", "ghcr.io/seerr-team/seerr:v3.5.2", service =>
 {
     service.Init = true;

@@ -16,7 +16,7 @@ public sealed class AppHostTests
         var model = app.Services.GetRequiredService<DistributedApplicationModel>();
         string[] expected =
         [
-            "byparr", "dashboard", "flaresolverr", "jellyfin", "jellyseerr", "prowlarr",
+            "bazarr", "byparr", "dashboard", "flaresolverr", "jellyfin", "jellyseerr", "prowlarr",
             "qbittorrent", "radarr", "release-worker", "setup", "sonarr", "updater", "worker-refresh"
         ];
         var containers = model.Resources.OfType<ContainerResource>().OrderBy(resource => resource.Name, StringComparer.Ordinal).ToArray();

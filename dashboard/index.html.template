@@ -48,7 +48,6 @@
     .card:hover { border-color: #80d8ea; }
     :focus-visible { outline: 2px solid #80d8ea; outline-offset: 3px; }
     .card span, output { color: #bbcae0; }
-    .card[hidden] { display: none; }
     .health { display: flex; align-items: center; gap: .45rem; margin-top: .35rem; font-size: .82rem; }
     .health::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: #8d99ad; }
     .health[data-state="online"]::before { background: #4ade80; }
@@ -100,7 +99,7 @@
           <a class="card" data-port="${QBITTORRENT_PORT}" data-service="qbittorrent"><strong>qBittorrent</strong><span>Загрузки и раздачи</span><span class="health">Проверяем…</span></a>
           <a class="card" data-port="${RADARR_PORT}" data-service="radarr"><strong>Radarr</strong><span>Фильмы</span><span class="health">Проверяем…</span></a>
           <a class="card" data-port="${SONARR_PORT}" data-service="sonarr"><strong>Sonarr</strong><span>Сериалы и аниме</span><span class="health">Проверяем…</span></a>
-          <a class="card" data-port="${BAZARR_PORT}" data-service="bazarr" hidden><strong>Bazarr</strong><span>Субтитры</span><span class="health">Проверяем…</span></a>
+          <a class="card" data-port="${BAZARR_PORT}" data-service="bazarr"><strong>Bazarr</strong><span>Субтитры</span><span class="health">Проверяем…</span></a>
           <a class="card" data-port="${PROWLARR_PORT}" data-service="prowlarr"><strong>Prowlarr</strong><span>Индексаторы</span><span class="health">Проверяем…</span></a>
         </div>
       </section>
@@ -291,7 +290,6 @@
         } catch {
           // A network error also means the dashboard could not reach the service.
         }
-        if (name === 'bazarr') card.hidden = !online;
         const label = online ? 'Доступен' : 'Недоступен';
         dot.dataset.state = online ? 'online' : 'offline';
         dot.textContent = label;

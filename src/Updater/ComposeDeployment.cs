@@ -125,6 +125,12 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
                     {
                         var id = await docker.RequireAsync("Could not locate existing media mounts.",
                             ["compose", "--project-name", project, "--profile", "*", "ps", "--all", "-q", service], capture: true);
+                        if (string.IsNullOrWhiteSpace(id) && service == "bazarr" && target == "/data")
+                        {
+                            // On first deployment, Radarr already mounts the same library at /data.
+                            id = await docker.RequireAsync("Could not locate Radarr's media mount.",
+                                ["compose", "--project-name", project, "ps", "--all", "-q", "radarr"], capture: true);
+                        }
                         existing = id.Trim().Length != 0 ? BindMounts(await InspectContainerAsync(id.Trim())) : [];
                     }
                     volume["source"] = existing.TryGetValue(target, out var mounted)

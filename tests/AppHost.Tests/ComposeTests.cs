@@ -27,15 +27,12 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     }
 
     [Fact]
-    public async Task BazarrIsOptionalAndSharesTheArrMediaPath()
+    public async Task BazarrStartsByDefaultAndSharesTheArrMediaPath()
     {
-        var defaults = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: true);
-        Assert.Null(defaults["services"]!["bazarr"]);
-
-        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: false,
-            includeBazarr: true);
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: false);
         var services = model["services"]!;
-        var bazarr = services["bazarr"]!;
+        var bazarr = Assert.IsType<JsonObject>(services["bazarr"]);
+        Assert.Null(bazarr["profiles"]);
         var mounts = bazarr["volumes"]!.AsArray();
         var library = Assert.Single(mounts, mount => mount!["target"]!.GetValue<string>() == "/data")!;
         foreach (var name in new[] { "radarr", "sonarr" })
@@ -151,14 +148,10 @@ public sealed class PublishedCompose : IAsyncLifetime
     }
 
     internal async Task<JsonObject> ReadModelAsync(string composeFile, bool useOverrides, bool allProfiles,
-        bool noPathResolution = false, bool includeBazarr = false)
+        bool noPathResolution = false)
     {
         var envFile = useOverrides ? Path.Combine(Root, "tests", "compose-overrides.env") : DefaultsFile;
         List<string> args = ["compose", "--project-directory", Root, "--file", composeFile, "--env-file", envFile];
-        if (includeBazarr)
-        {
-            args.AddRange(["--file", Path.Combine(Root, "src", "Bazarr", "compose.yml")]);
-        }
         if (allProfiles)
         {
             args.AddRange(["--profile", "*"]);
