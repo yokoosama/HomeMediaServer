@@ -1,0 +1,48 @@
+services:
+  grafana:
+    image: grafana/grafana:12.3.1
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./src/Monitoring/grafana-loki.yml:/etc/grafana/provisioning/datasources/loki.yml:ro
+    networks: [logs]
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:3.7.0
+    command: ["-config.file=/etc/loki/local.yml"]
+    volumes:
+      - loki-data:/loki
+      - ./src/Monitoring/loki.yml:/etc/loki/local.yml:ro
+    networks: [logs]
+    restart: unless-stopped
+
+  alloy:
+    image: grafana/alloy:v1.12.2
+    command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    environment:
+      MEDIA_COMPOSE_PROJECT: "${COMPOSE_PROJECT_NAME:-media-stack}"
+    volumes:
+      - alloy-data:/var/lib/alloy
+      - setup-logs:/setup-logs:ro
+      - ./src/Monitoring/config.alloy:/etc/alloy/config.alloy:ro
+      - type: bind
+        source: "${DOCKER_SOCKET:-/var/run/docker.sock}"
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [logs]
+    restart: unless-stopped
+
+networks:
+  logs:
+
+volumes:
+  grafana-data:
+  loki-data:
+  alloy-data:

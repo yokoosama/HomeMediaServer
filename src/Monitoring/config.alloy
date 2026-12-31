@@ -1,0 +1,70 @@
+discovery.docker "media" {
+  host             = "unix:///var/run/docker.sock"
+  refresh_interval = "10s"
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("MEDIA_COMPOSE_PROJECT")]
+  }
+}
+
+discovery.relabel "media" {
+  targets = discovery.docker.media.targets
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    regex         = "setup"
+    action        = "drop"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service_name"
+  }
+}
+
+loki.source.docker "media" {
+  host       = "unix:///var/run/docker.sock"
+  targets    = discovery.relabel.media.output
+  labels     = { project = sys.env("MEDIA_COMPOSE_PROJECT") }
+  forward_to = [loki.write.local.receiver]
+}
+
+local.file_match "setup" {
+  path_targets = [{
+    __path__     = "/setup-logs/*.jsonl",
+    project      = sys.env("MEDIA_COMPOSE_PROJECT"),
+    service_name = "setup",
+  }]
+  sync_period = "5s"
+}
+
+loki.source.file "setup" {
+  targets    = local.file_match.setup.targets
+  forward_to = [loki.process.setup.receiver]
+}
+
+loki.process "setup" {
+  stage.json {
+    expressions = { time = "time", message = "message" }
+  }
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+  stage.output {
+    source = "message"
+  }
+  stage.label_drop {
+    values = ["filename"]
+  }
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+  wal {
+    enabled = true
+  }
+}

@@ -67,6 +67,23 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     }
 
     [Fact]
+    public async Task RootComposeIncludesLocalLogsAndSharesTheSetupLogVolume()
+    {
+        var model = await compose.ReadModelAsync(PublishedCompose.EntryPoint, useOverrides: true, allProfiles: true);
+        var services = model["services"]!;
+        Assert.NotNull(services["release-worker"]);
+        Assert.Null(services["loki"]!["ports"]);
+        Assert.Null(services["alloy"]!["ports"]);
+        var grafanaPort = Assert.Single(services["grafana"]!["ports"]!.AsArray())!;
+        Assert.Equal("127.0.0.1", grafanaPort["host_ip"]!.GetValue<string>());
+        foreach (var service in new[] { "setup", "alloy" })
+        {
+            Assert.Contains(services[service]!["volumes"]!.AsArray(),
+                mount => mount!["source"]!.GetValue<string>() == "setup-logs");
+        }
+    }
+
+    [Fact]
     public async Task PublishedComposeUsesWindowsOverridesWithoutCreatingMediaDirectories()
     {
         var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: false);
@@ -88,7 +105,8 @@ public sealed class PublishedCompose : IAsyncLifetime
     private static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
     private readonly DirectoryInfo output = Directory.CreateTempSubdirectory("home-media-compose-");
 
-    internal static string CheckedInFile => Path.Combine(Root, "docker-compose.yml");
+    internal static string CheckedInFile => Path.Combine(Root, "src", "AppHost", "docker-compose.yml");
+    internal static string EntryPoint => Path.Combine(Root, "docker-compose.yml");
     internal string PublishedFile => Path.Combine(output.FullName, "docker-compose.yaml");
     private string DefaultsFile => Path.Combine(output.FullName, "defaults.env");
 

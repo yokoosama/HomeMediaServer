@@ -154,6 +154,7 @@ AddBuilt("setup", "Setup", service =>
     service.Volumes =
     [
         Bind("./config/jellyfin", "/desired/jellyfin", readOnly: true),
+        new Volume { Name = "/setup-logs", Type = "volume", Source = "setup-logs", Target = "/setup-logs" },
         Named("radarr", "/configs/radarr", readOnly: true),
         Named("sonarr", "/configs/sonarr", readOnly: true),
         Named("prowlarr", "/configs/prowlarr", readOnly: true),
