@@ -57,6 +57,13 @@ AddBuilt("release-worker", "Updater", service =>
     ];
 });
 
+Add("worker-refresh", "docker:28-cli", service =>
+{
+    service.Environment["MEDIA_COMPOSE_PROJECT"] = "${COMPOSE_PROJECT_NAME:-media-stack}";
+    service.Command = ["sh", "/installation/src/Updater/refresh-worker.sh"];
+    service.Volumes = [Bind("./", "/installation")];
+});
+
 Add("flaresolverr", "ghcr.io/flaresolverr/flaresolverr:v3.5.2", service =>
 {
     service.Environment["LOG_LEVEL"] = Variable("LOG_LEVEL", "info");
@@ -154,6 +161,7 @@ AddBuilt("setup", "Setup", service =>
     service.Volumes =
     [
         Bind("./config/jellyfin", "/desired/jellyfin", readOnly: true),
+        new Volume { Name = "/setup-logs", Type = "volume", Source = "setup-logs", Target = "/setup-logs" },
         Named("radarr", "/configs/radarr", readOnly: true),
         Named("sonarr", "/configs/sonarr", readOnly: true),
         Named("prowlarr", "/configs/prowlarr", readOnly: true),

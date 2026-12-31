@@ -10,7 +10,7 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         cancellationToken.ThrowIfCancellationRequested();
         using var model = await RenderAsync();
         var services = model.Configuration["services"]!.AsObject();
-        var core = services.Where(service => service.Value?["profiles"] is null && service.Key is not ("jellyseerr" or "updater"))
+        var core = services.Where(service => service.Value?["profiles"] is null && service.Key is not ("jellyseerr" or "updater" or "grafana" or "loki" or "alloy"))
             .Select(service => service.Key).ToArray();
         if (core.Length == 0)
         {
@@ -28,6 +28,12 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
             (await model.Docker.ComposeAsync("up", "-d", "--no-deps", "jellyseerr")).ExitCode != 0)
         {
             Console.Error.WriteLine("Optional service jellyseerr could not start.");
+        }
+
+        if (services.ContainsKey("grafana") &&
+            (await model.Docker.ComposeAsync("up", "-d", "--force-recreate", "grafana", "loki", "alloy")).ExitCode != 0)
+        {
+            Console.Error.WriteLine("The optional log stack could not start.");
         }
 
         var setup = services["setup"]?["environment"];
@@ -108,6 +114,7 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
                 }
 
                 var source = volume["source"]!.GetValue<string>();
+                var target = volume["target"]!.GetValue<string>();
                 if (source.StartsWith("./", StringComparison.Ordinal))
                 {
                     volume["source"] = HostPath(hostRoot, source.Replace("$$", "$")).Replace("$", "$$");
@@ -120,7 +127,6 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
                             ["compose", "--project-name", project, "--profile", "*", "ps", "--all", "-q", service], capture: true);
                         existing = id.Trim().Length != 0 ? BindMounts(await InspectContainerAsync(id.Trim())) : [];
                     }
-                    var target = volume["target"]!.GetValue<string>();
                     volume["source"] = existing.TryGetValue(target, out var mounted)
                         ? mounted.Replace("$", "$$")
                         : throw new InvalidOperationException($"Start {service} from the host once to resolve its external mount at {target}.");

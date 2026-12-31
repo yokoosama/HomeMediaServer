@@ -74,6 +74,23 @@ services:
     - "ALL"
     security_opt:
     - "no-new-privileges:true"
+  worker-refresh:
+    image: "docker:28-cli"
+    command:
+    - "sh"
+    - "/installation/src/Updater/refresh-worker.sh"
+    environment:
+      MEDIA_COMPOSE_PROJECT: "${COMPOSE_PROJECT_NAME:-media-stack}"
+    volumes:
+    - type: "bind"
+      target: "/installation"
+      source: "./"
+      bind:
+        create_host_path: true
+    restart: "unless-stopped"
+    configs:
+    - source: docker-api-socket
+      target: /var/run/docker.sock
   flaresolverr:
     image: "ghcr.io/flaresolverr/flaresolverr:v3.5.2"
     environment:
@@ -268,6 +285,10 @@ services:
       bind:
         create_host_path: true
     - type: "volume"
+      target: "/setup-logs"
+      source: "setup-logs"
+      volume: {}
+    - type: "volume"
       target: "/configs/radarr"
       source: "radarr-config"
       read_only: true
@@ -309,4 +330,8 @@ volumes:
   prowlarr-config: {}
   jellyseerr-config: {}
   jellyfin-config: {}
+  setup-logs: {}
+include:
+- path: ./src/Monitoring/compose.yml
+  project_directory: .
 ...

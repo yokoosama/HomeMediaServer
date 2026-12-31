@@ -17,8 +17,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$install/.media-server-update/public"
-UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$root/docker-compose.yml" \
+mkdir -p "$install/.media-server-update/public" "$install/src/Monitoring"
+cp "$root/docker-compose.yml" "$install/docker-compose.yml"
+cp "$root/src/Monitoring/compose.yml" "$install/src/Monitoring/compose.yml"
+UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$install/docker-compose.yml" \
   --env-file /dev/null config --format json |
   jq --arg worker "$1" --arg server "$2" '
     {services: {

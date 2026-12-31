@@ -9,38 +9,80 @@ const string configs = "/configs";
 const string desired = "/desired/jellyfin";
 var jellyfin = new Jellyfin(api, Env, desired);
 var seerr = new Seerr(api, Env, configs, desired);
+using var log = SetupLog.Open("/setup-logs");
+var command = args.FirstOrDefault();
+var operation = command switch
+{
+    null => "configure services",
+    "setup-jellyfin-enhanced" or "configure-jellyfin-enhanced" or "export-jellyfin" or
+        "backup-jellyfin" or "restore-jellyfin" or "--help" => command,
+    _ => "unknown command"
+};
+var output = Console.Out;
+var errors = Console.Error;
+if (log is not null)
+{
+    Console.SetError(log.Mirror(errors));
+    // Export and backup callers consume stdout as JSON or as an archive name.
+    if (command is not ("export-jellyfin" or "backup-jellyfin"))
+    {
+        Console.SetOut(log.Mirror(output));
+    }
+}
+
 try
 {
-    switch (args)
-    {
-        case []:
-            Configure();
-            break;
-        case ["export-jellyfin"]:
-            Console.WriteLine(jellyfin.Export().ToJsonString());
-            break;
-        case ["backup-jellyfin"]:
-            Console.WriteLine(jellyfin.Backup());
-            break;
-        case ["restore-jellyfin", var archive]:
-            jellyfin.Restore(archive);
-            break;
-        case ["setup-jellyfin-enhanced"]:
-            return seerr.ConfigureEnhanced(jellyfin, install: true);
-        case ["configure-jellyfin-enhanced"]:
-            return seerr.ConfigureEnhanced(jellyfin, install: false);
-        case ["--help"]:
-            Console.WriteLine("Setup commands: export-jellyfin, backup-jellyfin, restore-jellyfin ARCHIVE, setup-jellyfin-enhanced, configure-jellyfin-enhanced.");
-            break;
-        default:
-            throw new InvalidOperationException("Invalid setup command. Run with --help for the available commands.");
-    }
-    return 0;
+    log?.Write($"Starting setup: {operation}");
+    var result = Run();
+    log?.Write($"Setup finished: {operation}, exit code {result}");
+    return result;
 }
-catch (Exception error) when (SetupWorkflow.ExpectedFailure(error))
+catch (Exception error)
 {
-    Console.Error.WriteLine($"Setup failed: {error.Message}");
-    return 1;
+    log?.Write(error.ToString());
+    throw;
+}
+finally
+{
+    Console.SetOut(output);
+    Console.SetError(errors);
+}
+
+int Run()
+{
+    try
+    {
+        switch (args)
+        {
+            case []:
+                Configure();
+                break;
+            case ["export-jellyfin"]:
+                Console.WriteLine(jellyfin.Export().ToJsonString());
+                break;
+            case ["backup-jellyfin"]:
+                Console.WriteLine(jellyfin.Backup());
+                break;
+            case ["restore-jellyfin", var archive]:
+                jellyfin.Restore(archive);
+                break;
+            case ["setup-jellyfin-enhanced"]:
+                return seerr.ConfigureEnhanced(jellyfin, install: true);
+            case ["configure-jellyfin-enhanced"]:
+                return seerr.ConfigureEnhanced(jellyfin, install: false);
+            case ["--help"]:
+                Console.WriteLine("Setup commands: export-jellyfin, backup-jellyfin, restore-jellyfin ARCHIVE, setup-jellyfin-enhanced, configure-jellyfin-enhanced.");
+                break;
+            default:
+                throw new InvalidOperationException("Invalid setup command. Run with --help for the available commands.");
+        }
+        return 0;
+    }
+    catch (Exception error) when (SetupWorkflow.ExpectedFailure(error))
+    {
+        Console.Error.WriteLine($"Setup failed: {error.Message}");
+        return 1;
+    }
 }
 
 void Configure()
