@@ -45,6 +45,8 @@ Add("grafana", "grafana/grafana:12.3.1", service =>
 
 AddBuilt("updater", "Server", service =>
 {
+    service.Networks.Add("default");
+    service.Networks.Add("logs");
     service.Environment["UPDATER_PASSWORD"] = Variable("UPDATER_PASSWORD");
     service.Environment["QBITTORRENT_USER"] = Variable("QBITTORRENT_USER", "admin");
     service.Environment["QBITTORRENT_PASSWORD"] = Variable("QBITTORRENT_PASSWORD");
@@ -285,7 +287,7 @@ compose.ConfigureComposeFile(file =>
                 }
               ]
             }
-            """.Replace("\"__SERVICE_LOG_QUERY__\"", System.Text.Json.JsonSerializer.Serialize(ServiceLogQuery.Expression)) + "\n" });
+            """.Replace("\"__SERVICE_LOG_QUERY__\"", System.Text.Json.JsonSerializer.Serialize(ServiceLogQuery.GrafanaExpression)) + "\n" });
     foreach (var volume in file.Services.Values.SelectMany(service => service.Volumes)
                  .Where(volume => volume.Type == "volume").Select(volume => volume.Source!).Distinct())
     {
