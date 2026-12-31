@@ -81,7 +81,13 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         Assert.NotNull(services["release-worker"]);
         Assert.Null(services["loki"]!["ports"]);
         Assert.Null(services["alloy"]!["ports"]);
-        var grafanaPort = Assert.Single(services["grafana"]!["ports"]!.AsArray())!;
+        var grafana = services["grafana"]!;
+        Assert.True(grafana["networks"]!.AsObject().ContainsKey("logs"));
+        Assert.Equal("media-stack_grafana-data", model["volumes"]!["grafana-data"]!["name"]!.GetValue<string>());
+        Assert.Contains(grafana["configs"]!.AsArray(), config =>
+            config?["source"]?.GetValue<string>() == "grafana-service-logs" &&
+            config["target"]?.GetValue<string>() == "/etc/grafana/dashboards/service-logs.json");
+        var grafanaPort = Assert.Single(grafana["ports"]!.AsArray())!;
         Assert.Equal("192.0.2.10", grafanaPort["host_ip"]!.GetValue<string>());
         Assert.Equal("13000", grafanaPort["published"]!.GetValue<string>());
         Assert.Equal("13000", services["dashboard"]!["environment"]!["GRAFANA_PORT"]!.GetValue<string>());

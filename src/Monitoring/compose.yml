@@ -1,19 +1,4 @@
 services:
-  grafana:
-    image: grafana/grafana:12.3.1
-    ports:
-      - "${GRAFANA_BIND_IP:-${JELLYFIN_BIND_IP:-${LAN_BIND_IP:-127.0.0.1}}}:${GRAFANA_PORT:-3000}:3000"
-    environment:
-      GF_USERS_ALLOW_SIGN_UP: "false"
-      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
-    volumes:
-      - grafana-data:/var/lib/grafana
-    configs:
-      - source: grafana-loki
-        target: /etc/grafana/provisioning/datasources/loki.yml
-    networks: [logs]
-    restart: unless-stopped
-
   loki:
     image: grafana/loki:3.7.0
     command: ["-config.file=/etc/loki/local.yml"]
@@ -45,25 +30,12 @@ networks:
   logs:
 
 volumes:
-  grafana-data:
   loki-data:
   alloy-data:
 
 configs:
   docker-api-socket:
     file: "${DOCKER_SOCKET:-/var/run/docker.sock}"
-  grafana-loki:
-    content: |
-      apiVersion: 1
-
-      datasources:
-        - name: Loki
-          type: loki
-          uid: home-media-loki
-          access: proxy
-          url: http://loki:3100
-          isDefault: true
-          editable: false
   loki-config:
     content: |
       auth_enabled: false

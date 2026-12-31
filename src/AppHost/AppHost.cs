@@ -25,10 +25,22 @@ Add("dashboard", "nginx:stable-alpine", service =>
     service.Ports = [Port(jellyfinLan, "DASHBOARD_PORT", 8080, 80)];
     service.Volumes =
     [
-        Bind("./dashboard/index.html.template", "/etc/nginx/templates/index.html.template", readOnly: true),
-        Bind("./dashboard/default.conf", "/etc/nginx/conf.d/default.conf", readOnly: true),
+        Bind("./src/Dashboard/index.html.template", "/etc/nginx/templates/index.html.template", readOnly: true),
+        Bind("./src/Dashboard/default.conf", "/etc/nginx/conf.d/default.conf", readOnly: true),
         Bind("./.media-server-update/public", "/version", readOnly: true)
     ];
+});
+
+Add("grafana", "grafana/grafana:12.3.1", service =>
+{
+    service.Ports = [Port(Variable("GRAFANA_BIND_IP", jellyfinLan), "GRAFANA_PORT", 3000, 3000)];
+    service.Environment["GF_USERS_ALLOW_SIGN_UP"] = "false";
+    service.Environment["GF_SECURITY_ADMIN_PASSWORD"] = Variable("GRAFANA_ADMIN_PASSWORD", "admin");
+    service.Volumes = [new Volume { Name = "/var/lib/grafana", Type = "volume", Source = "grafana-data", Target = "/var/lib/grafana" }];
+    service.Networks.Add("logs");
+    service.AddConfig(new ConfigReference { Source = "grafana-loki", Target = "/etc/grafana/provisioning/datasources/loki.yml" });
+    service.AddConfig(new ConfigReference { Source = "grafana-dashboards", Target = "/etc/grafana/provisioning/dashboards/home-media.yml" });
+    service.AddConfig(new ConfigReference { Source = "grafana-service-logs", Target = "/etc/grafana/dashboards/service-logs.json" });
 });
 
 AddBuilt("updater", "Server", service =>
@@ -191,6 +203,78 @@ compose.ConfigureComposeFile(file =>
 {
     file.Name = "media-stack";
     file.Networks.Clear();
+    file.AddConfig(new Config { Name = "grafana-loki", Content = """
+            apiVersion: 1
+
+            datasources:
+              - name: Loki
+                type: loki
+                uid: home-media-loki
+                access: proxy
+                url: http://loki:3100
+                isDefault: true
+                editable: false
+            """ + "\n" });
+    file.AddConfig(new Config { Name = "grafana-dashboards", Content = """
+            apiVersion: 1
+
+            providers:
+              - name: Home Media Server
+                type: file
+                options:
+                  path: /etc/grafana/dashboards
+            """ + "\n" });
+    file.AddConfig(new Config { Name = "grafana-service-logs", Content = """
+            {
+              "uid": "home-media-service-logs",
+              "title": "Логи сервисов",
+              "schemaVersion": 41,
+              "time": { "from": "now-1h", "to": "now" },
+              "templating": {
+                "list": [
+                  {
+                    "name": "service",
+                    "label": "Сервис",
+                    "type": "query",
+                    "datasource": { "type": "loki", "uid": "home-media-loki" },
+                    "query": {
+                      "type": 1,
+                      "label": "service_name",
+                      "refId": "LokiVariableQueryEditor-VariableQuery"
+                    },
+                    "refresh": 2,
+                    "sort": 1,
+                    "multi": true,
+                    "includeAll": true,
+                    "allValue": ".+",
+                    "current": { "text": "All", "value": "$$__all" }
+                  }
+                ]
+              },
+              "panels": [
+                {
+                  "id": 1,
+                  "type": "logs",
+                  "title": "Логи",
+                  "datasource": { "type": "loki", "uid": "home-media-loki" },
+                  "gridPos": { "x": 0, "y": 0, "w": 24, "h": 24 },
+                  "options": {
+                    "showTime": true,
+                    "showLabels": true,
+                    "wrapLogMessage": true,
+                    "sortOrder": "Descending"
+                  },
+                  "targets": [
+                    {
+                      "refId": "A",
+                      "queryType": "range",
+                      "expr": "{service_name=~\"$${service}\"}"
+                    }
+                  ]
+                }
+              ]
+            }
+            """ + "\n" });
     foreach (var volume in file.Services.Values.SelectMany(service => service.Volumes)
                  .Where(volume => volume.Type == "volume").Select(volume => volume.Source!).Distinct())
     {
