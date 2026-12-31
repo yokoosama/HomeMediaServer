@@ -98,17 +98,77 @@ internal sealed class Bazarr(MediaApi api, string configFile)
         if (form.Count != 0)
             Post("system/settings", form);
 
-        var status = Get("system/status")?["data"];
-        foreach (var arr in apps)
-        {
-            if (!Version.TryParse(status.Text(arr.Service + "_version"), out _))
-                throw new InvalidOperationException($"Bazarr could not verify its connection to {arr.Service}.");
-        }
+        VerifyConnections(apps.Select(arr => arr.Service), () => Get("system/status", timeout: 60),
+            () => Thread.Sleep(TimeSpan.FromSeconds(10)));
 
         AssignMissingProfiles("movies", "radarrId", "radarrid", defaults["movie"]);
         AssignMissingProfiles("series", "sonarrSeriesId", "seriesid", defaults["serie"]);
 
         Console.WriteLine("Bazarr: Radarr, Sonarr and ru/en subtitle profile configured.");
+    }
+
+    internal static void VerifyConnections(IEnumerable<string> services, Func<JsonNode?> readStatus, Action wait)
+    {
+        const int maxAttempts = 5;
+        var pending = services.ToList();
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            if (attempt > 1)
+                wait();
+
+            var affected = string.Join(", ", pending);
+            var context = $"Bazarr: connection check for {affected}, attempt {attempt}/{maxAttempts}";
+            try
+            {
+                if (readStatus() is not JsonObject response || response["data"] is not JsonObject status)
+                {
+                    Console.WriteLine($"{context}: /api/system/status did not return a data object.");
+                    continue;
+                }
+
+                foreach (var service in pending.ToArray())
+                {
+                    var value = status[service + "_version"];
+                    var version = value is JsonValue json && json.TryGetValue<string>(out var text) ? text : null;
+                    if (Version.TryParse(version, out var verified))
+                    {
+                        Console.WriteLine($"Bazarr: verified connection to {service} (version {verified}) on attempt {attempt}/{maxAttempts}.");
+                        pending.Remove(service);
+                        continue;
+                    }
+
+                    var problem = value is null || version == "" ? "missing" :
+                        version == "unknown" ? "unknown (Bazarr could not determine the version)" : "invalid";
+                    Console.WriteLine($"Bazarr: connection check for {service}, attempt {attempt}/{maxAttempts}: {service}_version is {problem}.");
+                }
+
+                if (pending.Count == 0)
+                    return;
+            }
+            catch (TimeoutException)
+            {
+                Console.WriteLine($"{context}: /api/system/status timed out.");
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                Console.WriteLine($"{context}: /api/system/status returned invalid JSON.");
+            }
+            catch (HttpRequestException error)
+            {
+                if (error.StatusCode is { } code)
+                {
+                    Console.WriteLine($"{context}: /api/system/status returned HTTP {(int)code}.");
+                    if ((int)code is >= 400 and < 500 and not (408 or 429))
+                        throw new InvalidOperationException($"Bazarr could not verify its connection to {affected}: HTTP {(int)code}.");
+                }
+                else
+                {
+                    Console.WriteLine($"{context}: /api/system/status request failed ({error.HttpRequestError}).");
+                }
+            }
+        }
+
+        throw new InvalidOperationException($"Bazarr could not verify its connection to {string.Join(", ", pending)} after {maxAttempts} attempts. Check the preceding Bazarr connection logs.");
     }
 
     private void AssignMissingProfiles(string route, string idField, string argument, string profileId)
@@ -124,7 +184,7 @@ internal sealed class Bazarr(MediaApi api, string configFile)
         }
     }
 
-    private JsonNode? Get(string route) => api.Json(Api + route, headers: headers);
+    private JsonNode? Get(string route, int timeout = 30) => api.Json(Api + route, timeout: timeout, headers: headers);
 
     private void Post(string route, IEnumerable<KeyValuePair<string, string>> form)
     {
