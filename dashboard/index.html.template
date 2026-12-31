@@ -147,13 +147,16 @@
     refreshServiceHealth();
 
     const versionLabel = document.querySelector('#version');
+    let versionCheck = 0;
     async function showVersions() {
+      const check = ++versionCheck;
       let current = 'не определена';
       let available = 'не удалось проверить';
       try {
         const response = await fetch('/api/version', { cache: 'no-store' });
         if (!response.ok) throw new Error();
         const { commit, tag, universal, runtime, modified, upstream } = await response.json();
+        if (check !== versionCheck) return;
 
         if (commit) {
           const shortCommit = commit.slice(0, 7);
@@ -201,11 +204,13 @@
             available += ' · нет архива для ' + runtime;
           }
         }
-        versionLabel.title = upstream.repository + ' · GitHub Releases';
+        if (check === versionCheck) versionLabel.title = upstream.repository + ' · GitHub Releases';
       } catch {
         // The dashboard still displays the installed revision if GitHub is unreachable.
       } finally {
-        versionLabel.textContent = 'Текущая: ' + current + ' / Доступная: ' + available;
+        if (check === versionCheck) {
+          versionLabel.textContent = 'Текущая: ' + current + ' / Доступная: ' + available;
+        }
       }
     }
     showVersions();
@@ -258,7 +263,7 @@
           maintenance.hidden = !['export', 'backup', 'restore'].some(action => actions.includes(action));
           canRestore = actions.includes('restore');
           showArchives();
-          if (result.state === 'succeeded' && previousUpdateState && previousUpdateState !== result.state) {
+          if (result.state === 'succeeded' && previousUpdateState !== result.state) {
             showVersions();
           }
           previousUpdateState = result.state;
