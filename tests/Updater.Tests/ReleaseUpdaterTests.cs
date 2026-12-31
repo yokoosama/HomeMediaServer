@@ -16,6 +16,31 @@ public sealed class ReleaseUpdaterTests : IDisposable
     private readonly string root = Directory.CreateTempSubdirectory("media-release-").FullName;
 
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ComposeLayersAvailableEnvironmentFiles(bool hasDefaults, bool hasLocal)
+    {
+        List<string> expected = ["compose"];
+        if (hasDefaults)
+        {
+            Write(".env.example", "DASHBOARD_PORT=8080");
+            expected.AddRange(["--env-file", ".env.example"]);
+        }
+        if (hasLocal)
+        {
+            Write(".env", "DASHBOARD_PORT=18080");
+            expected.AddRange(["--env-file", ".env"]);
+        }
+        expected.Add("config");
+
+        var docker = new DockerCli(root, default);
+        Assert.Equal(expected, docker.ComposeArguments(["config"]));
+        Assert.Equal(new[] { "compose", "--env-file", "/dev/null", "-f", "rendered.yml", "config" },
+            docker.WithModel("rendered.yml").ComposeArguments(["config"]));
+    }
+
+    [Theory]
     [InlineData("src/Dashboard")]
     [InlineData("dashboard")]
     public async Task InstallsTheFullComposeArchiveAndKeepsLocalData(string dashboardDirectory)

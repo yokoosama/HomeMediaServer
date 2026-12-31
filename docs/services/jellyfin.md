@@ -27,14 +27,14 @@ Jellyfin индексирует локальные файлы и воспрои�
 Сначала свяжи [Seerr](seerr.md) с этим Jellyfin. [`enhanced.json`](../../config/jellyfin/enhanced.json) задаёт репозиторий плагина (`repositoryUrl`), включает интеграцию и результаты поиска (`JellyseerrEnabled`, `JellyseerrShowSearchResults`) и указывает внутренний адрес `JellyseerrUrls=http://jellyseerr:5055`. Ключ берётся из настроек Seerr.
 
 ```sh
-docker compose run --rm --no-deps -T setup setup-jellyfin-enhanced
+docker compose --env-file .env.example --env-file .env run --rm --no-deps -T setup setup-jellyfin-enhanced
 ```
 
 Если команда завершилась кодом 10, плагину нужен перезапуск. Выполни:
 
 ```sh
 docker compose restart jellyfin
-docker compose run --rm --no-deps -T setup configure-jellyfin-enhanced
+docker compose --env-file .env.example --env-file .env run --rm --no-deps -T setup configure-jellyfin-enhanced
 ```
 
 При обновлении с дашборда эти шаги выполняет обновлятор, если задан пароль администратора Jellyfin. После завершения обнови страницу Jellyfin и поищи фильм за пределами медиатеки. Для отправки запроса у связанного пользователя Seerr должно быть право **Request**.
