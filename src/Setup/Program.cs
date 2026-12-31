@@ -87,6 +87,7 @@ int Run()
 
 void Configure()
 {
+    var tvFormats = new TvFormats(Environment.GetEnvironmentVariable);
     var password = Env("QBITTORRENT_PASSWORD");
     var jellyfinPassword = Env("JELLYFIN_ADMIN_PASSWORD");
     var trackerUser = Env("RUTRACKER_USERNAME").Trim();
@@ -112,6 +113,7 @@ void Configure()
         var arr = Open(name, port, "v3");
         foreach (var folder in folders)
             arr.AddRoot($"/data/{folder}");
+        tvFormats.Apply(arr.Call);
         if (prowlarr is not null)
         {
             var fields = Json.Object(new { host = "qbittorrent", port = 5080, username = Env("QBITTORRENT_USER"), password });
