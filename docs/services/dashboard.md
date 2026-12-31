@@ -7,7 +7,7 @@
 - Ссылка **Логи** ведёт в [Grafana](grafana.md) на порт `GRAFANA_PORT` (по умолчанию `3000`).
 - `JELLYFIN_PORT`, `SEERR_PORT`, `QBITTORRENT_PORT`, `RADARR_PORT`, `SONARR_PORT` и `PROWLARR_PORT` подставляются в ссылки. Имя хоста берётся из адреса дашборда.
 
-Compose монтирует [HTML-шаблон](../../src/Dashboard/index.html.template), [конфигурацию Nginx](../../src/Dashboard/default.conf) и файлы версии из `.media-server-update/public` только для чтения. После изменения портов примени конфигурацию через `docker compose up -d`.
+Compose монтирует [HTML-шаблон](../../src/Dashboard/index.html.template), [конфигурацию Nginx](../../src/Dashboard/default.conf) и файлы версии из `.media-server-update/public` только для чтения. После изменения портов примени конфигурацию через `docker compose --env-file .env.example --env-file .env up -d`.
 
 ## Загрузки и импорт
 

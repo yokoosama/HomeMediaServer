@@ -80,8 +80,8 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         {
             throw new InvalidOperationException("The updater must run in the Compose project it updates.");
         }
-        var rendered = await docker.RequireAsync("Could not render the Compose project.",
-            ["compose", "--project-name", project, "--profile", "*", "config", "--format", "json", "--no-path-resolution"], capture: true);
+        var rendered = await docker.CaptureRequiredComposeAsync("Could not render the Compose project.",
+            "--project-name", project, "--profile", "*", "config", "--format", "json", "--no-path-resolution");
         var config = JsonNode.Parse(rendered)!.AsObject();
         ExcludeRunningUpdater(config);
         var mounts = BindMounts(worker);
@@ -124,13 +124,13 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
                 {
                     if (existing is null)
                     {
-                        var id = await docker.RequireAsync("Could not locate existing media mounts.",
-                            ["compose", "--project-name", project, "--profile", "*", "ps", "--all", "-q", service], capture: true);
+                        var id = await docker.CaptureRequiredComposeAsync("Could not locate existing media mounts.",
+                            "--project-name", project, "--profile", "*", "ps", "--all", "-q", service);
                         if (string.IsNullOrWhiteSpace(id) && service == "bazarr" && target == "/data")
                         {
                             // On first deployment, Radarr already mounts the same library at /data.
-                            id = await docker.RequireAsync("Could not locate Radarr's media mount.",
-                                ["compose", "--project-name", project, "ps", "--all", "-q", "radarr"], capture: true);
+                            id = await docker.CaptureRequiredComposeAsync("Could not locate Radarr's media mount.",
+                                "--project-name", project, "ps", "--all", "-q", "radarr");
                         }
                         existing = id.Trim().Length != 0 ? BindMounts(await InspectContainerAsync(id.Trim())) : [];
                     }

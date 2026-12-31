@@ -17,9 +17,24 @@ internal sealed class DockerCli(string root, CancellationToken cancellationToken
 
     internal DockerCli WithModel(string path) => new(root, cancellationToken, logOutput, path);
 
-    internal string[] ComposeArguments(string[] args) => model is null
-        ? ["compose", .. args]
-        : ["compose", "--env-file", "/dev/null", "-f", model, .. args];
+    internal string[] ComposeArguments(string[] args)
+    {
+        if (model is not null)
+        {
+            return ["compose", "--env-file", "/dev/null", "-f", model, .. args];
+        }
+
+        List<string> command = ["compose"];
+        foreach (var file in new[] { ".env.example", ".env" })
+        {
+            if (File.Exists(Path.Combine(root, file)))
+            {
+                command.AddRange(["--env-file", file]);
+            }
+        }
+        command.AddRange(args);
+        return [.. command];
+    }
 
     internal async Task<string> RequireAsync(string failure, string[] args, bool capture = false)
     {

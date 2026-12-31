@@ -20,6 +20,12 @@ settled() {
 }
 
 compose() {
+    if test -f .env; then
+        set -- --env-file .env "$@"
+    fi
+    if test -f .env.example; then
+        set -- --env-file .env.example "$@"
+    fi
     docker compose --project-name "$project" "$@"
 }
 

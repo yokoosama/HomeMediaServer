@@ -32,7 +32,7 @@
 
 Если дашборд недоступен, восстанови ZIP через панель Jellyfin.
 
-1. Скопируй ZIP на сервер в папку `.jellyfin-backups` рядом с `docker-compose.yml`. Проверь, что `MEDIA_ROOT` в `.env` указывает на папку с твоими фильмами, сериалами и аниме. Выполни `docker compose up -d --wait` и дождись готовности Jellyfin.
+1. Скопируй ZIP на сервер в папку `.jellyfin-backups` рядом с `docker-compose.yml`. Проверь, что `MEDIA_ROOT` в `.env` указывает на папку с твоими фильмами, сериалами и аниме. Выполни `docker compose --env-file .env.example --env-file .env up -d --wait` и дождись готовности Jellyfin.
 2. Открой PowerShell в папке проекта. В первой строке подставь точное имя своего ZIP и выполни команды. Архив распаковывать не нужно.
 
    ```powershell
