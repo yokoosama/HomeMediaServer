@@ -17,7 +17,7 @@ Add("dashboard", "nginx:stable-alpine", service =>
     foreach (var (name, port) in new (string, int)[]
     {
         ("QBITTORRENT", 5080), ("RADARR", 7878), ("SONARR", 8989),
-        ("PROWLARR", 9696), ("SEERR", 5055), ("JELLYFIN", 8096), ("GRAFANA", 3000)
+        ("PROWLARR", 9696), ("SEERR", 5055), ("JELLYFIN", 8096), ("GRAFANA", 3000), ("BAZARR", 6767)
     })
     {
         service.Environment[name + "_PORT"] = Variable(name + "_PORT", port.ToString());

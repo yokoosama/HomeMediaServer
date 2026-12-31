@@ -27,6 +27,34 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     }
 
     [Fact]
+    public async Task BazarrIsOptionalAndSharesTheArrMediaPath()
+    {
+        var defaults = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: true);
+        Assert.Null(defaults["services"]!["bazarr"]);
+
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: false,
+            includeBazarr: true);
+        var services = model["services"]!;
+        var bazarr = services["bazarr"]!;
+        var mounts = bazarr["volumes"]!.AsArray();
+        var library = Assert.Single(mounts, mount => mount!["target"]!.GetValue<string>() == "/data")!;
+        foreach (var name in new[] { "radarr", "sonarr" })
+        {
+            var arrLibrary = Assert.Single(services[name]!["volumes"]!.AsArray(),
+                mount => mount!["target"]!.GetValue<string>() == "/data");
+            Assert.True(JsonNode.DeepEquals(arrLibrary, library));
+        }
+        Assert.Contains(mounts, mount => mount!["target"]!.GetValue<string>() == "/config" &&
+            mount["source"]!.GetValue<string>() == "bazarr-config");
+        Assert.Equal("media-stack_bazarr-config", model["volumes"]!["bazarr-config"]!["name"]!.GetValue<string>());
+
+        var port = Assert.Single(bazarr["ports"]!.AsArray())!;
+        Assert.Equal("127.0.0.1", port["host_ip"]!.GetValue<string>());
+        Assert.Equal("16767", port["published"]!.GetValue<string>());
+        Assert.Equal("16767", services["dashboard"]!["environment"]!["BAZARR_PORT"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task PlainComposeUpIncludesTheUpdaterAndOnlyTheWorkerGetsTheDockerSocket()
     {
         var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);
@@ -123,10 +151,14 @@ public sealed class PublishedCompose : IAsyncLifetime
     }
 
     internal async Task<JsonObject> ReadModelAsync(string composeFile, bool useOverrides, bool allProfiles,
-        bool noPathResolution = false)
+        bool noPathResolution = false, bool includeBazarr = false)
     {
         var envFile = useOverrides ? Path.Combine(Root, "tests", "compose-overrides.env") : DefaultsFile;
         List<string> args = ["compose", "--project-directory", Root, "--file", composeFile, "--env-file", envFile];
+        if (includeBazarr)
+        {
+            args.AddRange(["--file", Path.Combine(Root, "src", "Bazarr", "compose.yml")]);
+        }
         if (allProfiles)
         {
             args.AddRange(["--profile", "*"]);
