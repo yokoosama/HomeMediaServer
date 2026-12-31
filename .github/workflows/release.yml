@@ -48,7 +48,9 @@ jobs:
 
           package=$(mktemp -d)
           git archive "$GITHUB_SHA" -- .env.example .gitignore LICENSE README.md \
-            config dashboard src | tar -x -C "$package"
+            config src | tar -x -C "$package"
+          # Older release workers require these paths when validating the ZIP.
+          cp -R "$package/src/Dashboard" "$package/dashboard"
           cp "$RUNNER_TEMP/verified-compose/docker-compose.yml" "$package/docker-compose.yml"
           jq -n --arg tag "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
             '{tag: $tag, commit: $commit, repository: $repository}' > "$package/release-version.json"

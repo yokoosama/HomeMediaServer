@@ -29,9 +29,10 @@ internal static partial class ReleaseArchive
             ExtractEntry(entry.FullName, contents, entry.Length, directory);
         }
 
-        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", "src/Updater/Dockerfile", "src/Setup/Dockerfile", "src/Server/Dockerfile",
-            "dashboard/index.html.template", "dashboard/default.conf"];
-        if (required.Any(path => !File.Exists(Path.Combine(staging, path))))
+        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", "src/Updater/Dockerfile", "src/Setup/Dockerfile", "src/Server/Dockerfile"];
+        var hasDashboard = new[] { "src/Dashboard", "dashboard" }.Any(directory =>
+            files.Contains(directory + "/index.html.template") && files.Contains(directory + "/default.conf"));
+        if (!hasDashboard || required.Any(path => !files.Contains(path)))
         {
             throw new InvalidOperationException("The release archive is missing required installation files.");
         }

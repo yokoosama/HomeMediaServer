@@ -15,13 +15,15 @@ public sealed class ReleaseUpdaterTests : IDisposable
     private const string SampleCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private readonly string root = Directory.CreateTempSubdirectory("media-release-").FullName;
 
-    [Fact]
-    public async Task InstallsTheFullComposeArchiveAndKeepsLocalData()
+    [Theory]
+    [InlineData("src/Dashboard")]
+    [InlineData("dashboard")]
+    public async Task InstallsTheFullComposeArchiveAndKeepsLocalData(string dashboardDirectory)
     {
         PrepareInstallation();
-        var files = Files();
+        var files = Files(dashboardDirectory);
         foreach (var directory in new[] { "src/", "src/Updater/", "src/Setup/", "src/Server/", "src/AppHost/",
-            "config/", "config/jellyfin/", "dashboard/", "media/", "media/movies/",
+            "config/", "config/jellyfin/", dashboardDirectory + "/", "media/", "media/movies/",
             ".media-server-update/", ".media-server-update/public/" })
         {
             files.Add(directory, "");
@@ -35,7 +37,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
             Assert.Equal(NewTag, ReleaseIdentity.Read(root)!.Tag);
             Assert.Equal("new compose", Read("docker-compose.yml"));
             Assert.Equal("new worker definition", Read("src/Updater/Dockerfile"));
-            Assert.Equal("new dashboard", Read("dashboard/index.html.template"));
+            Assert.Equal("new dashboard", Read(dashboardDirectory + "/index.html.template"));
             Assert.Equal("new API", Read("src/Server/Dockerfile"));
             Assert.False(File.Exists(Path.Combine(root, "scripts/obsolete.py")));
             Assert.Contains(OldTag, Read(".media-server-update/public/version.json"));
@@ -164,7 +166,7 @@ public sealed class ReleaseUpdaterTests : IDisposable
         Write(".media-server-update/public/version.json", Identity(OldTag));
     }
 
-    private static Dictionary<string, string> Files() => new()
+    private static Dictionary<string, string> Files(string dashboardDirectory = "src/Dashboard") => new()
     {
         [".env.example"] = "example configuration",
         ["docker-compose.yml"] = "new compose",
@@ -172,8 +174,8 @@ public sealed class ReleaseUpdaterTests : IDisposable
         ["release-version.json"] = Identity(NewTag),
         [".media-server-update/public/version.json"] = Identity(NewTag),
         ["release-files.json"] = "[]",
-        ["dashboard/index.html.template"] = "new dashboard",
-        ["dashboard/default.conf"] = "new nginx config",
+        [dashboardDirectory + "/index.html.template"] = "new dashboard",
+        [dashboardDirectory + "/default.conf"] = "new nginx config",
         ["config/jellyfin/user.json"] = "bundled preferences",
         ["src/Setup/Dockerfile"] = "new setup",
         ["src/Server/Dockerfile"] = "new API"

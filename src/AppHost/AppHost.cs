@@ -25,8 +25,8 @@ Add("dashboard", "nginx:stable-alpine", service =>
     service.Ports = [Port(jellyfinLan, "DASHBOARD_PORT", 8080, 80)];
     service.Volumes =
     [
-        Bind("./dashboard/index.html.template", "/etc/nginx/templates/index.html.template", readOnly: true),
-        Bind("./dashboard/default.conf", "/etc/nginx/conf.d/default.conf", readOnly: true),
+        Bind("./src/Dashboard/index.html.template", "/etc/nginx/templates/index.html.template", readOnly: true),
+        Bind("./src/Dashboard/default.conf", "/etc/nginx/conf.d/default.conf", readOnly: true),
         Bind("./.media-server-update/public", "/version", readOnly: true)
     ];
 });
