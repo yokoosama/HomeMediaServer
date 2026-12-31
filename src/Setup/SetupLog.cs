@@ -5,6 +5,8 @@ namespace HomeMediaServer.Setup;
 
 internal sealed class SetupLog(StreamWriter writer) : IDisposable
 {
+    private readonly string operationId = Guid.NewGuid().ToString("N");
+
     internal static SetupLog? Open(string directory)
     {
         if (!Directory.Exists(directory))
@@ -33,13 +35,13 @@ internal sealed class SetupLog(StreamWriter writer) : IDisposable
         }
     }
 
-    internal TextWriter Mirror(TextWriter console) => new MirrorWriter(console, this);
+    internal TextWriter Mirror(TextWriter console, string level, string operation) => new MirrorWriter(console, this, level, operation);
 
-    internal void Write(string message)
+    internal void Write(string message, string level, string operation, string? status = null)
     {
         try
         {
-            writer.WriteLine(JsonSerializer.Serialize(new { time = DateTimeOffset.UtcNow, message }));
+            writer.WriteLine(JsonSerializer.Serialize(new { time = DateTimeOffset.UtcNow, loglevel = level, operation, status, message, operation_id = operationId }));
         }
         catch (IOException)
         {
@@ -59,7 +61,7 @@ internal sealed class SetupLog(StreamWriter writer) : IDisposable
         }
     }
 
-    private sealed class MirrorWriter(TextWriter console, SetupLog log) : TextWriter
+    private sealed class MirrorWriter(TextWriter console, SetupLog log, string level, string operation) : TextWriter
     {
         public override Encoding Encoding => console.Encoding;
 
@@ -68,7 +70,7 @@ internal sealed class SetupLog(StreamWriter writer) : IDisposable
             console.WriteLine(value);
             if (value is not null)
             {
-                log.Write(value);
+                log.Write(value, level, operation);
             }
         }
     }

@@ -122,14 +122,11 @@ configs:
 
       loki.process "setup" {
         stage.json {
-          expressions = { time = "time", message = "message" }
+          expressions = { time = "time" }
         }
         stage.timestamp {
           source = "time"
           format = "RFC3339Nano"
-        }
-        stage.output {
-          source = "message"
         }
         stage.label_drop {
           values = ["filename"]
