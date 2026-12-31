@@ -48,6 +48,7 @@ AddBuilt("updater", "Server", service =>
     service.Networks.Add("default");
     service.Networks.Add("logs");
     service.Environment["UPDATER_PASSWORD"] = Variable("UPDATER_PASSWORD");
+    service.Environment["DASHBOARD_TRUST_LAN"] = Variable("DASHBOARD_TRUST_LAN", "false");
     service.Environment["QBITTORRENT_USER"] = Variable("QBITTORRENT_USER", "admin");
     service.Environment["QBITTORRENT_PASSWORD"] = Variable("QBITTORRENT_PASSWORD");
     service.Environment["JELLYFIN_ADMIN_USER"] = Variable("JELLYFIN_ADMIN_USER", "admin");

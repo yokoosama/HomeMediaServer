@@ -45,14 +45,18 @@ app.Use(async (context, next) =>
     await next();
 });
 var queue = Environment.GetEnvironmentVariable("MEDIA_QUEUE") ?? "/queue";
-var password = QueueProtocol.LoadPassword(queue, Environment.GetEnvironmentVariable("UPDATER_PASSWORD"));
+var trustLan = bool.TryParse(Environment.GetEnvironmentVariable("DASHBOARD_TRUST_LAN"), out var configuredTrust) &&
+    configuredTrust;
+var password = trustLan ? null : QueueProtocol.LoadPassword(queue, Environment.GetEnvironmentVariable("UPDATER_PASSWORD"));
 var requestFile = Path.Combine(queue, "request");
 
 app.MapGet("/api/media-activity", (MediaActivity activity) =>
     activity.Snapshot is { } snapshot ? Results.Json(snapshot) : Results.StatusCode(503));
-app.MapPost("/api/logs", async (LogRequest request, DashboardLogs logs, CancellationToken cancellationToken) =>
+app.MapPost("/api/logs", async (HttpRequest http, LogRequest request, DashboardLogs logs, CancellationToken cancellationToken) =>
 {
-    if (request.Password is null || !QueueProtocol.Authenticate(password, request.Password))
+    if (trustLan && !QueueProtocol.AllowsDashboardOrigin(http))
+        return Error(403, "Открой логи с локального дашборда сервера.");
+    if (!trustLan && !HasPassword(request.Password))
         return Error(403, "Неверный пароль обслуживания.");
     if (!request.IsValid())
         return Error(400, "Проверь параметры поиска.");
@@ -68,7 +72,12 @@ app.MapPost("/api/logs", async (LogRequest request, DashboardLogs logs, Cancella
         return Error(503, "Не удалось получить логи. Попробуй ещё раз или открой Grafana.");
     }
 });
-app.MapGet("/api/update", () => Results.Json(Status()));
+app.MapGet("/api/update", () =>
+{
+    var status = Status();
+    status["trustLan"] = trustLan;
+    return Results.Json(status);
+});
 app.MapPost("/api/update", async (HttpRequest request) =>
 {
     JsonObject body;
@@ -82,12 +91,12 @@ app.MapPost("/api/update", async (HttpRequest request) =>
         if (action is not ("update" or "export" or "backup" or "list-backups" or "restore"))
             return Error(400, "Не удалось прочитать запрос.");
         var supplied = body["password"]?.GetValue<string>();
-        if (requestedAction == "update" && supplied is null)
+        if (trustLan || requestedAction == "update" && supplied is null)
         {
-            if (!QueueProtocol.AllowsUpdateOrigin(request))
-                return Error(403, "Открой дашборд сервера, чтобы подтвердить обновление.");
+            if (requestedAction is null || !QueueProtocol.AllowsDashboardOrigin(request))
+                return Error(403, "Открой дашборд сервера, чтобы выполнить действие.");
         }
-        else if (supplied is null || !QueueProtocol.Authenticate(password, supplied))
+        else if (!HasPassword(supplied))
         {
             return Error(403, "Неверный пароль обслуживания.");
         }
@@ -135,6 +144,8 @@ app.MapPost("/api/update", async (HttpRequest request) =>
 
 app.Run();
 
+bool HasPassword(string? supplied) => password is not null && supplied is not null &&
+    QueueProtocol.Authenticate(password, supplied);
 JsonObject Status(bool includeBackups = false) => QueueProtocol.Status(queue, DateTimeOffset.UtcNow, includeBackups);
 static IResult Error(int status, string message) => Results.Json(new { message }, statusCode: status);
 
@@ -165,7 +176,7 @@ internal static partial class QueueProtocol
         return password;
     }
 
-    internal static bool AllowsUpdateOrigin(HttpRequest request)
+    internal static bool AllowsDashboardOrigin(HttpRequest request)
     {
         var origin = request.Headers.Origin;
         var fetchSite = request.Headers["Sec-Fetch-Site"];
