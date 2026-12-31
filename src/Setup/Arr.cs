@@ -169,14 +169,18 @@ internal sealed class Arr
         Console.WriteLine($"RuTracker: configured in Prowlarr with {proxyName}.");
     }
 
-    internal void AddPublicIndexer(string definitionName, int priority)
+    internal void AddIndexer(string definitionName, int priority, JsonObject? fields = null, string implementation = "cardigann")
     {
-        if (Call("indexer").Items().Any(item => item.Text("definitionName") == definitionName))
+        bool Matches(JsonObject item) => Implementation(item, implementation) &&
+            (implementation != "cardigann" || item.Text("definitionName") == definitionName);
+
+        if (Call("indexer").Items().Any(Matches))
             return;
 
-        var indexer = Call("indexer/schema").Items().FirstOrDefault(item =>
-            Implementation(item, "cardigann") && item.Text("definitionName") == definitionName)
+        var indexer = Call("indexer/schema").Items().FirstOrDefault(Matches)
             ?? throw new InvalidOperationException($"Prowlarr does not provide the {definitionName} indexer definition.");
+        if (fields is not null)
+            SetFields(indexer, fields);
         SetIndexerDefaults(indexer, indexer.Text("name"), priority);
         Call("indexer", indexer, "POST", 120);
     }
