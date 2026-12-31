@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Xunit;
 
@@ -7,30 +6,6 @@ namespace HomeMediaServer.AppHost.Tests;
 
 public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<PublishedCompose>
 {
-    [Fact]
-    public void CheckedInComposeMatchesAspirePublish()
-    {
-        Assert.Equal(File.ReadAllText(PublishedCompose.CheckedInFile), File.ReadAllText(compose.PublishedFile),
-            ignoreLineEndingDifferences: true);
-    }
-
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task PublishedAndCheckedInComposeHaveEquivalentModels(bool useOverrides, bool allProfiles)
-    {
-        var expected = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides, allProfiles);
-        var actual = await compose.ReadModelAsync(compose.PublishedFile, useOverrides, allProfiles);
-
-        if (!JsonNode.DeepEquals(expected, actual))
-        {
-            var format = new JsonSerializerOptions { WriteIndented = true };
-            Assert.Equal(expected.ToJsonString(format), actual.ToJsonString(format));
-        }
-    }
-
     [Fact]
     public async Task PublishedComposePreservesTheExistingInstallation()
     {
@@ -69,7 +44,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     [Fact]
     public async Task RootComposePublishesGrafanaAlongsideTheDashboard()
     {
-        var model = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides: true, allProfiles: true);
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: true);
         var services = model["services"]!;
         Assert.NotNull(services["release-worker"]);
         Assert.Null(services["loki"]!["ports"]);
@@ -79,7 +54,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         Assert.Equal("13000", grafanaPort["published"]!.GetValue<string>());
         Assert.Equal("13000", services["dashboard"]!["environment"]!["GRAFANA_PORT"]!.GetValue<string>());
 
-        var defaults = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides: false, allProfiles: false);
+        var defaults = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);
         var defaultGrafanaPort = Assert.Single(defaults["services"]!["grafana"]!["ports"]!.AsArray())!;
         Assert.Equal("127.0.0.1", defaultGrafanaPort["host_ip"]!.GetValue<string>());
         foreach (var service in new[] { "setup", "alloy" })
@@ -92,7 +67,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     [Fact]
     public async Task RootComposeCanBeRenderedByTheV132Worker()
     {
-        var model = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides: false,
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false,
             allProfiles: true, noPathResolution: true);
         var services = model["services"]!;
         Assert.Equal("./src/Setup", services["setup"]!["build"]!["context"]!.GetValue<string>());
@@ -128,14 +103,17 @@ public sealed class PublishedCompose : IAsyncLifetime
     private static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
     private readonly DirectoryInfo output = Directory.CreateTempSubdirectory("home-media-compose-");
 
-    internal static string CheckedInFile => Path.Combine(Root, "docker-compose.yml");
-    internal string PublishedFile => Path.Combine(output.FullName, "docker-compose.yaml");
+    private readonly string? ciComposeFile = Environment.GetEnvironmentVariable("HMS_TEST_COMPOSE_FILE");
+    internal string PublishedFile => ciComposeFile ?? Path.Combine(output.FullName, "docker-compose.yaml");
     private string DefaultsFile => Path.Combine(output.FullName, "defaults.env");
 
     public async Task InitializeAsync()
     {
         await File.WriteAllTextAsync(DefaultsFile, "");
-        await RunAsync("dotnet", ["aspire", "publish", "--output-path", output.FullName, "--non-interactive", "--nologo"]);
+        if (ciComposeFile is null)
+        {
+            await RunAsync("dotnet", ["aspire", "publish", "--output-path", output.FullName, "--non-interactive", "--nologo"]);
+        }
     }
 
     public Task DisposeAsync()

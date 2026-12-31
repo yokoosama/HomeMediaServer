@@ -236,16 +236,17 @@ docker compose logs --tail 100 jellyfin jellyseerr
 | `src/Setup` | Настраивает медиасервисы по HTTP и экспортирует, копирует и восстанавливает настройки Jellyfin. В Compose это сервис `setup`. |
 | `tests` | .NET-тесты для четырёх проектов и проверка запуска контейнеров API и обновлятора. |
 
-Из корня репозитория запусти следующие команды с SDK .NET 10 и Docker Compose:
+Для запуска стека из клона сгенерируй Compose из корня репозитория. Понадобятся SDK .NET 10 и Docker Compose.
 
 ```sh
 dotnet tool restore
 dotnet aspire publish --output-path ./aspire-output --non-interactive
 cp ./aspire-output/docker-compose.yaml ./docker-compose.yml
-dotnet test HomeMediaServer.slnx
 ```
 
-В PowerShell вместо `cp` можно использовать `Copy-Item`. Коммить изменения AppHost вместе со сгенерированным `docker-compose.yml`. Тесты Aspire сравнивают опубликованный и сохранённый Compose с дефолтами и тестовым `.env`, с обычным набором сервисов и со всеми профилями.
+В PowerShell вместо `cp` можно использовать `Copy-Item`. Файл `docker-compose.yml` игнорируется Git. После изменений AppHost повтори генерацию для запуска стека из клона.
+
+Для локальной проверки выполни `dotnet tool restore` и `dotnet test HomeMediaServer.slnx`. Тесты AppHost сами генерируют Compose во временной папке.
 
 Установка использует готовый `docker-compose.yml`. Для запуска релиза на хосте нужны Docker и Compose. .NET работает внутри контейнеров.
 
@@ -253,4 +254,4 @@ dotnet test HomeMediaServer.slnx
 
 В GitHub открой **Actions → Release → Run workflow**, выбери `main` и укажи новый тег формата `v1.2.3`. После успешных тестов и сборок workflow опубликует GitHub Release для проверенного коммита.
 
-Релиз публикует один ZIP с Compose, конфигурацией и исходниками .NET-контейнеров. CI на пул-реквесте запускает тесты и проверяет запуск контейнеров. Публикация выполняется отдельным ручным запуском Release.
+Релиз публикует один ZIP с Compose, конфигурацией и исходниками .NET-контейнеров. CI на пул-реквесте и при push в `main` генерирует Compose из AppHost, запускает тесты и проверяет запуск контейнеров. В релизный ZIP попадает тот же Compose, который прошёл проверки в запуске Release. Публикация выполняется отдельным ручным запуском Release.

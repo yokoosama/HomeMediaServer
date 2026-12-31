@@ -19,7 +19,13 @@ jobs:
           dotnet-version: 10.0.x
       - name: Install Aspire CLI
         run: dotnet tool restore
+      - name: Generate Compose
+        run: |
+          dotnet aspire publish --output-path ./aspire-output --non-interactive --nologo
+          cp ./aspire-output/docker-compose.yaml ./docker-compose.yml
       - name: Test solution
+        env:
+          HMS_TEST_COMPOSE_FILE: ${{ github.workspace }}/docker-compose.yml
         run: dotnet test HomeMediaServer.slnx
       - name: Smoke-test Compose services
         run: |
@@ -30,3 +36,10 @@ jobs:
           docker run --rm --network none --entrypoint docker home-media-updater:ci compose version
           docker run --rm --network none --entrypoint docker home-media-updater:ci buildx version
           bash tests/test_updater_startup.sh home-media-updater:ci home-media-server:ci
+      - name: Upload verified Compose
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-compose
+          path: docker-compose.yml
+          if-no-files-found: error
+          overwrite: true
