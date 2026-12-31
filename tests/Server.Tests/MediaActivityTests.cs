@@ -1,0 +1,187 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace HomeMediaServer.Server.Tests;
+
+public sealed class MediaActivityTests : IDisposable
+{
+    private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("media-activity-");
+
+    [Fact]
+    public async Task ImportDelayClearsAndJellyfinConfirmsOnlyTheExactFile()
+    {
+        WriteConfig("radarr");
+        WriteConfig("sonarr");
+        Directory.CreateDirectory(Path.Combine(root.FullName, "movies"));
+        var imported = false;
+        var indexed = false;
+        var ready = false;
+        var created = false;
+        var logins = 0;
+        var logouts = 0;
+        var creations = 0;
+        using var http = new HttpClient(new FakeApi(request =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.Host == "jellyfin")
+            {
+                if (uri.AbsolutePath == "/System/Info/Public")
+                    return Json(ready ? """{"StartupWizardCompleted":true}""" : """{"StartupWizardCompleted":false}""");
+                if (uri.AbsolutePath == "/Users/AuthenticateByName")
+                {
+                    Assert.True(ready);
+                    logins++;
+                    return Json("""{"AccessToken":"private-admin-session"}""");
+                }
+                if (uri.AbsolutePath is "/Auth/Keys" or "/Sessions/Logout")
+                {
+                    Assert.Contains("Token=\"private-admin-session\"", request.Headers.GetValues("Authorization").Single());
+                    if (uri.AbsolutePath == "/Sessions/Logout")
+                    {
+                        logouts++;
+                        return new(HttpStatusCode.NoContent);
+                    }
+                    if (request.Method == HttpMethod.Post)
+                    {
+                        Assert.False(created);
+                        Assert.Equal("?app=HomeMediaServer%20Dashboard", uri.Query);
+                        created = true;
+                        creations++;
+                        return new(HttpStatusCode.NoContent);
+                    }
+                    return Json(created
+                        ? """{"Items":[{"AppName":"HomeMediaServer Dashboard","IsActive":false,"AccessToken":"private-jellyfin-key"}]}"""
+                        : """{"Items":[{"AppName":"Other integration","IsActive":true,"AccessToken":"private-other-key"}]}""");
+                }
+                Assert.Equal("/Items", uri.AbsolutePath);
+                Assert.Contains("Token=\"private-jellyfin-key\"", request.Headers.GetValues("Authorization").Single());
+                if (!created)
+                    return new(HttpStatusCode.Unauthorized);
+                return Json(indexed
+                    ? """{"Items":[{"Path":"/library/movies/Movie/file.mkv"}]}"""
+                    : """{"Items":[{"Path":"/library/movies/Other/file.mkv"}]}""");
+            }
+            Assert.Equal("private-arr-key", request.Headers.GetValues("X-Api-Key").Single());
+            if (uri.Host == "sonarr")
+                return new(HttpStatusCode.ServiceUnavailable);
+            if (uri.AbsolutePath.EndsWith("/history"))
+            {
+                Assert.Contains("eventType=2", uri.Query);
+                return Json(imported
+                    ? """
+                      {"records":[{"eventType":"downloadFolderImported","sourceTitle":"Movie release",
+                      "date":"2026-12-30T12:00:00Z","data":{"ImportedPath":"/data/movies/Movie/file.mkv"}}]}
+                      """
+                    : """{"records":[]}""");
+            }
+            Assert.Contains("includeUnknownMovieItems=true", uri.Query);
+            return Json(imported
+                ? """{"totalRecords":0,"records":[]}"""
+                : """
+                  {"totalRecords":1,"records":[{"title":"Movie release","status":"completed",
+                  "trackedDownloadState":"importPending","trackedDownloadStatus":"warning",
+                  "errorMessage":"Manual import required","statusMessages":[{"title":"file.mkv",
+                  "messages":["No files are eligible for import","See https://service.test/?apikey=secret"]}]}]}
+                  """);
+        }));
+        using var activity = new MediaActivity(http, root.FullName, root.FullName, "admin", "", new(http, "admin", "private-password"));
+
+        var delayed = await activity.Poll(default);
+        var job = Assert.Single(delayed.Radarr.Queue.Data!.Items);
+        Assert.Equal("importPending", job.ImportState);
+        Assert.Equal("warning", job.Severity);
+        Assert.Contains("Manual import required", job.Reasons);
+        Assert.Contains("No files are eligible for import", job.Reasons);
+        Assert.Contains("See [URL]", job.Reasons);
+        Assert.Empty(delayed.Imports);
+        Assert.Equal("unavailable", delayed.Sonarr.Queue.Status);
+        Assert.Equal("unavailable", delayed.Sonarr.HistoryStatus);
+        Assert.Equal("unconfigured", delayed.Qbittorrent.Status);
+        Assert.True(delayed.Disk["movies"].Data!.TotalBytes > 0);
+        Assert.Equal("unavailable", delayed.Disk["anime"].Status);
+
+        Assert.Equal("unavailable", delayed.Jellyfin);
+        Assert.Equal(0, logins);
+        ready = true;
+        imported = true;
+        var importedOnly = await activity.Poll(default);
+        Assert.Empty(importedOnly.Radarr.Queue.Data!.Items);
+        Assert.False(Assert.Single(importedOnly.Imports).InJellyfin);
+
+        indexed = true;
+        var confirmed = await activity.Poll(default);
+        Assert.True(Assert.Single(confirmed.Imports).InJellyfin);
+        var responseBody = JsonSerializer.Serialize(confirmed);
+        Assert.DoesNotContain("private-", responseBody);
+        Assert.DoesNotContain("/library/movies", responseBody);
+        Assert.Equal(1, logins);
+        Assert.Equal(1, logouts);
+
+        using var restarted = new MediaActivity(http, root.FullName, root.FullName, "admin", "", new(http, "admin", "private-password"));
+        var afterRestart = await restarted.Poll(default);
+        Assert.True(Assert.Single(afterRestart.Imports).InJellyfin);
+        Assert.Equal(2, logins);
+        Assert.Equal(2, logouts);
+        Assert.Equal(1, creations);
+
+        created = false; // Jellyfin has revoked the key since the previous poll.
+        var afterRevocation = await restarted.Poll(default);
+        Assert.Equal("unavailable", afterRevocation.Jellyfin);
+        Assert.True(Assert.Single((await restarted.Poll(default)).Imports).InJellyfin);
+        Assert.Equal(2, creations);
+    }
+
+    [Fact]
+    public async Task TorrentProgressUsesTheAuthenticatedSessionAndDoesNotNeedArr()
+    {
+        var loggedIn = false;
+        var loginCalls = 0;
+        using var http = new HttpClient(new FakeApi(request =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/login"))
+            {
+                Assert.Equal(HttpMethod.Post, request.Method);
+                Assert.Equal("http://qbittorrent:5080/", request.Headers.Referrer!.AbsoluteUri);
+                loginCalls++;
+                loggedIn = true;
+                return new(HttpStatusCode.OK) { Content = new StringContent("Ok.") };
+            }
+            Assert.Equal("/api/v2/torrents/info", request.RequestUri.AbsolutePath);
+            return loggedIn
+                ? Json("""
+                       [{"name":"Movie","progress":0.45,"state":"downloading","dlspeed":2048},
+                        {"name":"Finished","progress":1,"state":"uploading","dlspeed":0}]
+                       """)
+                : new(HttpStatusCode.Forbidden);
+        }));
+        using var activity = new MediaActivity(http, root.FullName, root.FullName, "admin", "private-password", new(http, "admin", ""));
+
+        var snapshot = await activity.Poll(default);
+        Assert.Equal("online", snapshot.Qbittorrent.Status);
+        Assert.Equal(new TorrentJob("Movie", 0.45, "downloading", 2048), Assert.Single(snapshot.Qbittorrent.Data!));
+        Assert.Equal("unavailable", snapshot.Radarr.Queue.Status);
+        Assert.Equal("unconfigured", snapshot.Jellyfin);
+
+        await activity.Poll(default);
+        Assert.Equal(1, loginCalls);
+    }
+
+    public void Dispose() => root.Delete(recursive: true);
+
+    private void WriteConfig(string service)
+    {
+        var path = Directory.CreateDirectory(Path.Combine(root.FullName, service)).FullName;
+        File.WriteAllText(Path.Combine(path, "config.xml"), "<Config><ApiKey>private-arr-key</ApiKey></Config>");
+    }
+
+    private static HttpResponseMessage Json(string body) =>
+        new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    private sealed class FakeApi(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(respond(request));
+    }
+}

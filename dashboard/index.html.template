@@ -52,6 +52,14 @@
     .health::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: #8d99ad; }
     .health[data-state="online"]::before { background: #4ade80; }
     .health[data-state="offline"]::before { background: #fb7185; }
+    #activity .card { overflow-wrap: anywhere; min-width: 0; }
+    #activity .card:hover { border-color: #35445c; }
+    #activity h3, #activity p { margin: 0; }
+    #activity ul { margin: .35rem 0 0; padding-inline-start: 1.15rem; }
+    #activity li + li { margin-top: .55rem; }
+    #activity progress { display: block; width: 100%; margin-top: .2rem; accent-color: #80d8ea; }
+    #activity [data-warning] { color: #ffb8a7; }
+    #activity .cards { margin-bottom: .75rem; }
     #updater { padding: clamp(1rem, 3vw, 1.5rem); background: #192335; border: 1px solid #35445c; border-radius: .85rem; }
     form, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
     form { align-items: stretch; flex-direction: column; }
@@ -95,6 +103,21 @@
         </div>
       </section>
     </nav>
+    <section class="group" id="activity" aria-labelledby="activity-title">
+      <h2 id="activity-title">Загрузки и импорт</h2>
+      <p id="activity-status" role="status">Получаем данные…</p>
+      <div id="activity-details" hidden>
+        <div class="cards">
+          <div class="card"><h3>Очередь Radarr</h3><div id="radarr-queue"></div></div>
+          <div class="card"><h3>Очередь Sonarr</h3><div id="sonarr-queue"></div></div>
+        </div>
+        <div class="cards">
+          <div class="card"><h3>Загрузки qBittorrent</h3><div id="torrent-jobs"></div></div>
+          <div class="card"><h3>Место в медиатеке</h3><div id="media-space"></div></div>
+          <div class="card"><h3>Последние импорты</h3><div id="media-imports"></div></div>
+        </div>
+      </div>
+    </section>
     <section class="group" id="updater" aria-labelledby="maintenance-title" hidden>
       <h2 id="maintenance-title">Обслуживание</h2>
       <form aria-label="Обслуживание медиасервера">
@@ -123,6 +146,128 @@
     </section>
   </main>
   <script>
+    (() => {
+      const byId = id => document.getElementById(id);
+      const status = byId('activity-status');
+      const details = byId('activity-details');
+      const numbers = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 });
+      const states = {
+        queued: 'В очереди', downloading: 'Загружается', paused: 'Приостановлено',
+        completed: 'Загрузилось', warning: 'Предупреждение', error: 'Ошибка', failed: 'Сбой',
+        delay: 'Ожидает загрузки', downloadClientUnavailable: 'Клиент загрузок недоступен',
+        importPending: 'Ожидает импорта', importing: 'Импортируется', imported: 'Импортировано',
+        importFailed: 'Сбой импорта', ignored: 'Пропущено', failedPending: 'Ожидает обработки сбоя',
+        stalledDL: 'Нет активных источников', metaDL: 'Получает метаданные',
+        forcedMetaDL: 'Получает метаданные', forcedDL: 'Принудительная загрузка',
+        queuedDL: 'В очереди', stoppedDL: 'Остановлено', pausedDL: 'Приостановлено',
+        checkingDL: 'Проверяет файлы', checkingResumeData: 'Проверяет данные загрузки',
+        missingFiles: 'Файлы отсутствуют', allocating: 'Выделяет место'
+      };
+      const label = value => Object.hasOwn(states, value) ? states[value] : value;
+
+      function paragraph(parent, value) {
+        const element = document.createElement('p');
+        element.textContent = value;
+        parent.append(element);
+      }
+
+      function list(parent, values, render) {
+        const element = document.createElement('ul');
+        for (const value of values) {
+          const row = document.createElement('li');
+          render(row, value);
+          element.append(row);
+        }
+        parent.append(element);
+      }
+
+      function queue(id, source) {
+        const parent = byId(id);
+        parent.replaceChildren();
+        if (source.status !== 'online') return paragraph(parent, 'Очередь недоступна');
+        const { items, total } = source.data;
+        if (!items.length) return paragraph(parent, 'Очередь пуста');
+        if (total > items.length) paragraph(parent, 'Показано ' + items.length + ' из ' + total);
+        list(parent, items, (row, item) => {
+          paragraph(row, item.title);
+          const states = [...new Set([item.importState, item.status, item.severity !== 'ok' && item.severity]
+            .filter(Boolean).map(label))];
+          if (states.length) paragraph(row, states.join(' · '));
+          if (item.reasons.length) {
+            list(row, item.reasons, (reason, message) => { reason.textContent = message; });
+            row.lastElementChild.dataset.warning = '';
+          }
+        });
+      }
+
+      function torrents(source) {
+        const parent = byId('torrent-jobs');
+        parent.replaceChildren();
+        if (source.status === 'unconfigured') return paragraph(parent, 'Укажи пароль qBittorrent на сервере');
+        if (source.status !== 'online') return paragraph(parent, 'Данные qBittorrent недоступны');
+        if (!source.data.length) return paragraph(parent, 'Нет незавершённых загрузок');
+        list(parent, source.data, (row, item) => {
+          paragraph(row, item.name);
+          const progress = document.createElement('progress');
+          progress.max = 1;
+          progress.value = item.progress;
+          progress.setAttribute('aria-label', item.name);
+          row.append(progress);
+          const speed = item.speed > 0 ? numbers.format(item.speed / 1024) + ' КиБ/с' : '';
+          paragraph(row, [numbers.format(item.progress * 100) + ' %', label(item.state), speed].filter(Boolean).join(' · '));
+        });
+      }
+
+      function disk(sources) {
+        const parent = byId('media-space');
+        parent.replaceChildren();
+        const folders = { movies: 'Фильмы', tvshows: 'Сериалы', anime: 'Аниме' };
+        const gib = bytes => numbers.format(bytes / 1073741824);
+        list(parent, Object.entries(sources), (row, [name, source]) => {
+          paragraph(row, folders[name]);
+          paragraph(row, source.status === 'online'
+            ? gib(source.data.freeBytes) + ' из ' + gib(source.data.totalBytes) + ' ГиБ свободно'
+            : 'Данные о разделе недоступны');
+        });
+      }
+
+      function imports(data) {
+        const parent = byId('media-imports');
+        parent.replaceChildren();
+        if (data.radarr.historyStatus !== 'online') paragraph(parent, 'История Radarr недоступна');
+        if (data.sonarr.historyStatus !== 'online') paragraph(parent, 'История Sonarr недоступна');
+        if (data.jellyfin === 'unconfigured') paragraph(parent, 'Нет учётных данных Jellyfin на сервере');
+        if (data.jellyfin === 'unavailable') paragraph(parent, 'Проверка Jellyfin недоступна');
+        if (!data.imports.length && [data.radarr, data.sonarr].every(arr => arr.historyStatus === 'online'))
+          paragraph(parent, 'В истории нет импортов');
+        if (data.imports.length) list(parent, data.imports, (row, item) => {
+          paragraph(row, item.title);
+          paragraph(row, item.service + ' · ' + new Date(item.date).toLocaleString('ru') +
+            (item.inJellyfin ? ' · Есть в Jellyfin' : ''));
+        });
+      }
+
+      async function refresh() {
+        try {
+          const response = await fetch('/api/media-activity', { cache: 'no-store', signal: AbortSignal.timeout(6000) });
+          if (!response.ok) throw new Error();
+          const data = await response.json();
+          queue('radarr-queue', data.radarr.queue);
+          queue('sonarr-queue', data.sonarr.queue);
+          torrents(data.qbittorrent);
+          disk(data.disk);
+          imports(data);
+          status.textContent = 'Проверено в ' + new Date(data.checkedAt).toLocaleTimeString('ru');
+          details.hidden = false;
+        } catch {
+          details.hidden = true;
+          status.textContent = 'Данные мониторинга недоступны';
+        } finally {
+          setTimeout(refresh, 15000);
+        }
+      }
+      refresh();
+    })();
     for (const link of document.querySelectorAll('a[data-port]')) {
       const url = new URL('/', window.location.href);
       url.protocol = 'http:';
