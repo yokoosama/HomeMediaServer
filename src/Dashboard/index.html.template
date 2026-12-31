@@ -33,7 +33,9 @@
     .header-links a:hover { border-color: var(--accent); }
     h1 { margin: 0; font-size: clamp(1.35rem, 3vw, 1.85rem); letter-spacing: -.035em; }
     h2 { margin: 0 0 .75rem; font-size: 1.125rem; letter-spacing: -.015em; }
-    #version { color: var(--muted); font-size: .78rem; margin: .25rem 0 0; overflow-wrap: anywhere; }
+    .versions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; margin-top: .25rem; }
+    #available-version { color: var(--accent); font-variant-numeric: tabular-nums; }
+    #version { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
     #media-space { color: var(--accent); font-size: .85rem; margin: .45rem 0 0; font-variant-numeric: tabular-nums; }
     .group { margin-top: 1.5rem; }
     .cards { display: grid; gap: .65rem; }
@@ -111,9 +113,13 @@
     label { display: grid; gap: .35rem; width: min(100%, 20rem); }
     input, select, button { font: inherit; padding: .65rem .85rem; border: 1px solid #52545b; border-radius: .55rem; max-width: 100%; background: #232529; color: inherit; }
     button { cursor: pointer; }
-    button[value="update"] { background: var(--accent); color: #211a10; border-color: transparent; }
+    #update-open, #update-confirm { background: var(--accent); color: #211a10; border-color: transparent; }
     button[value="restore"] { border-color: #ff909e; }
     button:disabled { opacity: .65; cursor: default; }
+    #update-prompt { padding: .8rem 1rem; border: 1px solid var(--line); border-radius: .75rem; background: var(--surface); }
+    #update-status { margin: 0; font-size: .8rem; }
+    #update-prompt p { margin: .25rem 0 .65rem; }
+    #update-open { padding: .3rem .6rem; }
     output { display: block; margin-top: .75rem; overflow-wrap: anywhere; }
     @media (max-width: 56rem) {
       .secondary .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -132,7 +138,12 @@
     <header>
       <div>
         <h1>Медиасервер</h1>
-        <p id="version">Проверяем версию…</p>
+        <div class="versions">
+          <span id="version">Проверяем версию…</span>
+          <span id="available-version" hidden></span>
+          <button type="button" id="update-open" hidden>↑ Обновить</button>
+          <output id="update-status" aria-live="polite"></output>
+        </div>
         <p id="media-space">Медиатека · проверяем свободное место…</p>
       </div>
       <nav class="header-links" aria-label="Разделы панели">
@@ -140,6 +151,15 @@
         <a class="logs-link" data-port="${GRAFANA_PORT}">Логи ↗</a>
       </nav>
     </header>
+    <section class="group" id="update-prompt" aria-labelledby="update-title" hidden>
+      <h2 id="update-title">Обновить медиасервер?</h2>
+      <p><strong id="update-target"></strong></p>
+      <p>Во время установки сервисы могут быть временно недоступны.</p>
+      <div class="actions">
+        <button type="button" id="update-cancel">Отмена</button>
+        <button type="button" id="update-confirm">Установить обновление</button>
+      </div>
+    </section>
     <nav aria-label="Сервисы">
       <section class="group primary" aria-labelledby="watch-title">
         <h2 id="watch-title">Просмотр и запросы</h2>
@@ -178,9 +198,8 @@
           <label>Пароль обслуживания
             <input type="password" required>
           </label>
-          <button type="submit" value="update">Обновить сервер</button>
         </div>
-        <fieldset id="jellyfin-maintenance" hidden>
+        <fieldset id="jellyfin-maintenance">
           <legend>Настройки и резервные копии Jellyfin</legend>
           <div class="actions">
             <button type="submit" value="export" hidden>Экспортировать настройки</button>
@@ -349,72 +368,118 @@
     refreshServiceHealth();
 
     const versionLabel = document.querySelector('#version');
+    const availableVersion = document.querySelector('#available-version');
+    const updateOpen = document.querySelector('#update-open');
+    const updatePrompt = document.querySelector('#update-prompt');
+    const updateTarget = document.querySelector('#update-target');
+    const updateConfirm = document.querySelector('#update-confirm');
+    const updateCancel = document.querySelector('#update-cancel');
+    const updateStatus = document.querySelector('#update-status');
+    const releaseTag = /^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/;
     let versionCheck = 0;
+    let installedTag;
+    let availableTag;
+    let confirmedTag;
+    let updateReady = false;
+    let updatePending = false;
+    let updateRequested = false;
+    let updatePollGeneration = 0;
+
+    function syncUpdateButton() {
+      availableVersion.hidden = !availableTag;
+      availableVersion.textContent = availableTag ? '→ ' + availableTag : '';
+      if (!updateReady || confirmedTag !== availableTag) updatePrompt.hidden = true;
+      updateOpen.hidden = !availableTag || !updateReady || updatePending || updateRequested || !updatePrompt.hidden;
+    }
+
+    function newerTag(latest, installed) {
+      if (!releaseTag.test(latest) || !releaseTag.test(installed)) return false;
+      const current = installed.slice(1).split('.').map(Number);
+      const next = latest.slice(1).split('.').map(Number);
+      const changed = next.findIndex((value, index) => value !== current[index]);
+      return changed !== -1 && next[changed] > current[changed];
+    }
+
     async function showVersions() {
       const check = ++versionCheck;
-      let current = 'не определена';
-      let available = 'не удалось проверить';
       try {
         const response = await fetch('/api/version', { cache: 'no-store' });
         if (!response.ok) throw new Error();
-        const { commit, tag, universal, runtime, modified, upstream } = await response.json();
+        const { commit, tag, modified, upstream } = await response.json();
         if (check !== versionCheck) return;
-
-        if (commit) {
-          const shortCommit = commit.slice(0, 7);
-          current = tag ? tag + ' (' + shortCommit + ')' : shortCommit;
-          if (modified) current += ' · есть локальные изменения';
-        } else {
-          current = 'релиз не определён';
-        }
-
+        installedTag = tag;
+        versionLabel.textContent = tag || commit?.slice(0, 7) || 'Версия не определена';
+        versionLabel.title = [commit, modified ? 'Есть локальные изменения' : ''].filter(Boolean).join(' · ');
         if (!/^[\w.-]+\/[\w.-]+$/.test(upstream?.repository)) {
-          available = 'репозиторий GitHub не настроен';
+          availableTag = undefined;
           return;
         }
 
-        versionLabel.textContent = 'Текущая: ' + current + ' / Доступная: проверяем…';
-        const url = 'https://api.github.com/repos/' + upstream.repository + '/releases/latest';
-        const result = await fetch(url, {
+        const result = await fetch('https://api.github.com/repos/' + upstream.repository + '/releases/latest', {
           cache: 'no-store',
           credentials: 'omit',
           referrerPolicy: 'no-referrer',
           signal: AbortSignal.timeout(6000),
         });
-        if (result.status === 404) {
-          available = 'релизов пока нет';
-          return;
-        }
         if (!result.ok) throw new Error();
-
         const latest = await result.json();
-        if (latest.draft || latest.prerelease || !/^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(latest.tag_name)) {
-          throw new Error();
-        }
-        available = latest.tag_name;
-        if (latest.tag_name === tag) {
-          available += ' · актуальная';
-        } else if (universal) {
-          const expected = 'HomeMediaServer-' + latest.tag_name + '.zip';
-          if (!latest.assets?.some(asset => asset.name === expected && asset.state === 'uploaded')) {
-            available += ' · нет архива Compose';
-          }
-        } else if (runtime) {
-          const extension = runtime.startsWith('win-') ? 'zip' : 'tar.gz';
-          const expected = 'HomeMediaServer-' + latest.tag_name + '-' + runtime + '.' + extension;
-          if (!latest.assets?.some(asset => asset.name === expected && asset.state === 'uploaded')) {
-            available += ' · нет архива для ' + runtime;
-          }
-        }
-        if (check === versionCheck) versionLabel.title = upstream.repository + ' · GitHub Releases';
+        if (check !== versionCheck) return;
+        const tagName = latest.tag_name;
+        const archive = 'HomeMediaServer-' + tagName + '.zip';
+        availableTag = !latest.draft && !latest.prerelease && newerTag(tagName, tag) &&
+          latest.assets?.some(asset => asset.name === archive && asset.state === 'uploaded' &&
+            asset.browser_download_url === 'https://github.com/' + upstream.repository + '/releases/download/' + tagName + '/' + archive &&
+            /^sha256:[a-f0-9]{64}$/i.test(asset.digest) && asset.size > 0 && asset.size <= 250 * 1024 * 1024)
+          ? tagName : undefined;
       } catch {
-        // The dashboard still displays the installed revision if GitHub is unreachable.
-      } finally {
         if (check === versionCheck) {
-          versionLabel.textContent = 'Текущая: ' + current + ' / Доступная: ' + available;
+          availableTag = undefined;
+          if (!installedTag && versionLabel.textContent === 'Проверяем версию…') versionLabel.textContent = 'Версия не определена';
         }
+      } finally {
+        if (check === versionCheck) syncUpdateButton();
       }
     }
+
+    updateOpen.addEventListener('click', () => {
+      confirmedTag = availableTag;
+      updateTarget.textContent = installedTag + ' → ' + confirmedTag;
+      updatePrompt.hidden = false;
+      syncUpdateButton();
+      updateCancel.focus();
+    });
+    function cancelUpdate() {
+      updatePrompt.hidden = true;
+      syncUpdateButton();
+      updateOpen.focus();
+    }
+    updateCancel.addEventListener('click', cancelUpdate);
+    updatePrompt.addEventListener('keydown', event => {
+      if (event.key === 'Escape') cancelUpdate();
+    });
+    updateConfirm.addEventListener('click', async () => {
+      if (!updateReady || confirmedTag !== availableTag || updatePending) return;
+      updatePrompt.hidden = true;
+      updatePending = true;
+      updatePollGeneration++;
+      updateStatus.textContent = 'Отправляем запрос…';
+      syncUpdateButton();
+      try {
+        const response = await fetch('/api/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'update' })
+        });
+        const result = await response.json().catch(() => null);
+        updateRequested = response.status === 202;
+        updateStatus.textContent = result?.message || 'Не удалось запустить обновление.';
+      } catch {
+        updateStatus.textContent = 'Не удалось отправить запрос серверу.';
+      } finally {
+        updatePending = false;
+        syncUpdateButton();
+      }
+    });
     showVersions();
     setInterval(showVersions, 300000);
 
@@ -425,7 +490,6 @@
       const buttons = updater.querySelectorAll('button[type="submit"]');
       const status = updater.querySelector('output');
       const archives = updater.querySelector('#jellyfin-backup');
-      const maintenance = updater.querySelector('#jellyfin-maintenance');
       const restoreActions = updater.querySelector('#restore-actions');
       let archiveMessage;
       let canRestore = false;
@@ -445,41 +509,63 @@
       }
 
       async function refresh() {
-        if (pending) return;
+        if (pending || updatePending) return;
+        const generation = updatePollGeneration;
         try {
           const response = await fetch('/api/update', { cache: 'no-store' });
-          if (pending) return;
+          if (pending || updatePending || generation !== updatePollGeneration) return;
           if (response.status === 403) {
             updater.hidden = true;
+            updateReady = false;
+            syncUpdateButton();
             return;
           }
           if (!response.ok) throw new Error();
           const result = await response.json();
-          if (pending) return;
-          updater.hidden = false;
+          if (pending || updatePending || generation !== updatePollGeneration) return;
           const actions = result.actions ?? ['update'];
+          const busy = ['queued', 'running'].includes(result.state);
+          updateReady = actions.includes('update') && !busy && result.state !== 'offline';
+          const completedUpdate = updateRequested && result.state === 'succeeded';
+          if (updateRequested) {
+            if (result.state === 'offline') {
+              updateStatus.textContent = 'Ждём ответа сервера…';
+            } else if (busy) {
+              updateStatus.textContent = result.message || 'Обновление выполняется…';
+            } else if (result.state === 'succeeded' || result.state === 'failed') {
+              updateRequested = false;
+              updateStatus.textContent = result.state === 'failed' ? result.message : '';
+              if (completedUpdate) availableTag = undefined;
+            }
+          }
+          syncUpdateButton();
+          updater.hidden = !['export', 'backup', 'restore'].some(action => actions.includes(action));
           buttons.forEach(button => {
             const capability = button.value === 'list-backups' ? 'restore' : button.value;
             button.hidden = !actions.includes(capability);
           });
-          maintenance.hidden = !['export', 'backup', 'restore'].some(action => actions.includes(action));
           canRestore = actions.includes('restore');
           showArchives();
-          if (result.state === 'succeeded' && previousUpdateState !== result.state) {
+          if (result.state === 'succeeded' && (completedUpdate || previousUpdateState !== result.state)) {
             showVersions();
           }
           previousUpdateState = result.state;
-          const busy = ['queued', 'running'].includes(result.state);
           if (!canRestore || busy) archiveMessage = undefined;
           show(archiveMessage ? { ...result, message: archiveMessage } : result);
         } catch {
-          if (!pending) show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
+          if (!pending && generation === updatePollGeneration) {
+            updateReady = false;
+            if (updateRequested) updateStatus.textContent = 'Ждём ответа сервера…';
+            syncUpdateButton();
+            show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
+          }
         }
       }
 
       form.addEventListener('submit', async event => {
         event.preventDefault();
-        const action = event.submitter?.value ?? 'update';
+        const action = event.submitter?.value;
+        if (!action) return;
         if (action === 'export' && !confirm('Сохранить текущие настройки Jellyfin в config/jellyfin вместо предыдущего экспорта?')) return;
         if (action === 'restore' && (!archives.value || !confirm(
           'Восстановить Jellyfin из ' + archives.value + '? Текущая база будет заменена, а Jellyfin перезапустится.'
@@ -500,10 +586,7 @@
           } else if (action === 'list-backups' && response.ok) {
             const result = await response.json();
             archives.replaceChildren(...result.backups.map(name => new Option(name, name)));
-            restoreButton.hidden = !archives.options.length;
-            maintenance.hidden = !['export', 'backup', 'restore'].some(action => actions.includes(action));
-          canRestore = actions.includes('restore');
-          showArchives();
+            showArchives();
             keepPassword = Boolean(archives.options.length);
             archiveMessage = keepPassword ? 'Выбери архив и нажми «Восстановить Jellyfin».' : 'Резервных копий пока нет.';
             show({ message: archiveMessage });
