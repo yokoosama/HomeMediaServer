@@ -139,8 +139,41 @@ void Configure()
     else if (trackerUser.Length != 0 || trackerPassword.Length != 0)
         Console.WriteLine("RuTracker setup skipped: set both RUTRACKER_USERNAME and RUTRACKER_PASSWORD in .env.");
 
-    ConfigureIndexer("NNM-Club", arr => arr.AddPublicIndexer("noname-club", 40));
-    ConfigureIndexer("Nyaa.si", arr => arr.AddPublicIndexer("nyaasi", 45));
+    ConfigureIndexer("NNM-Club", arr => arr.AddIndexer("noname-club", 40));
+    ConfigureIndexer("Nyaa.si", arr => arr.AddIndexer("nyaasi", 45));
+    ConfigureIndexer("RuTor", arr => arr.AddIndexer("rutor", 41));
+    ConfigureIndexer("MegaPeer", arr => arr.AddIndexer("megapeer", 43));
+    ConfigureIndexer("NewStudio", arr => arr.AddIndexer("newstudio", 42));
+    ConfigureLoginIndexer("Kinozal", "kinozal", 44, "KINOZAL");
+    ConfigureLoginIndexer("DXP", "dxp", 41, "DXP");
+    ConfigureLoginIndexer("AnimeLayer", "animelayer", 42, "ANIMELAYER");
+    ConfigureLoginIndexer("AniDub", "anidub", 46, "ANIDUB", implementation: "anidub");
+
+    var belkaCookie = Env("ANIMEBYBELKA_COOKIE");
+    var belkaUserAgent = Env("ANIMEBYBELKA_USER_AGENT");
+    if (HasCredentials("Anime by Belka", belkaCookie, belkaUserAgent, "ANIMEBYBELKA_COOKIE", "ANIMEBYBELKA_USER_AGENT"))
+        ConfigureIndexer("Anime by Belka", arr => arr.AddIndexer("animebybelka", 43,
+            Json.Object(new { cookie = belkaCookie, useragent = belkaUserAgent })));
+
+    void ConfigureLoginIndexer(string name, string definitionName, int priority, string prefix, string implementation = "cardigann")
+    {
+        var userVariable = $"{prefix}_USERNAME";
+        var passwordVariable = $"{prefix}_PASSWORD";
+        var username = Env(userVariable).Trim();
+        var indexerPassword = Env(passwordVariable);
+        if (HasCredentials(name, username, indexerPassword, userVariable, passwordVariable))
+            ConfigureIndexer(name, arr => arr.AddIndexer(definitionName, priority,
+                Json.Object(new { username, password = indexerPassword }), implementation));
+    }
+
+    static bool HasCredentials(string name, string first, string second, string firstVariable, string secondVariable)
+    {
+        if (first.Length != 0 && second.Length != 0)
+            return true;
+        if (first.Length != 0 || second.Length != 0)
+            Console.WriteLine($"{name} setup skipped: set both {firstVariable} and {secondVariable} in .env.");
+        return false;
+    }
 
     void ConfigureIndexer(string name, Action<Arr> configure)
     {
