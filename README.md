@@ -23,6 +23,7 @@ flowchart LR
 ## Документация
 
 - [Установка и доступ из домашней сети](docs/installation.md)
+- [Справочник переменных `.env`](docs/environment.md)
 - [Настройка сервисов и справочник параметров](docs/services/README.md)
 - [Обновление и переход со старых версий](docs/updates.md)
 - [Экспорт, резервные копии и восстановление Jellyfin](docs/jellyfin-backup.md)

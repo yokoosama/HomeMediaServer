@@ -215,7 +215,7 @@
       <summary>Логи сервисов</summary>
       <div class="logs-content">
         <p><a class="logs-grafana" data-port="${GRAFANA_PORT}" data-path="/d/home-media-service-logs" target="_blank" rel="noopener noreferrer">Открыть в Grafana ↗</a></p>
-        <form id="logs-unlock">
+        <form id="logs-unlock" hidden>
           <div class="actions">
             <label>Пароль обслуживания<input type="password" required></label>
             <button type="submit">Показать логи</button>
@@ -399,12 +399,13 @@
       link.href = url.href;
     }
 
-    (() => {
+    const configureLogAccess = (() => {
       const byId = id => document.getElementById(id);
       const section = byId('service-logs');
       const unlock = byId('logs-unlock');
       const password = unlock.querySelector('input');
       const unlockButton = unlock.querySelector('button');
+      const lockButton = byId('logs-lock');
       const filters = byId('logs-filters');
       const field = name => filters.elements.namedItem(name);
       const view = byId('logs-view');
@@ -413,6 +414,7 @@
       const scroll = byId('logs-scroll');
       const date = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'medium' });
       let credential = '';
+      let trustLan;
       let options = [];
       let loadedPeriod = '';
       let pending;
@@ -467,8 +469,8 @@
         filters.reset();
         for (const name of ['service', 'operation', 'status']) setOptions(name, []);
         rows.replaceChildren();
-        view.hidden = true;
-        unlock.hidden = false;
+        view.hidden = !trustLan;
+        unlock.hidden = trustLan !== false;
         unlockButton.disabled = false;
         scroll.removeAttribute('aria-busy');
         status.textContent = '';
@@ -490,7 +492,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              password: credential, minutes: Number(minutes), service: service || null,
+              password: trustLan ? undefined : credential, minutes: Number(minutes), service: service || null,
               operation, status: requestedStatus, level: field('level').value,
               search: field('search').value, includeOptions
             }),
@@ -546,10 +548,21 @@
         if (event.target.name === 'service') updateOptions();
         load();
       });
-      byId('logs-lock').addEventListener('click', () => {
+      lockButton.addEventListener('click', () => {
         lock();
         password.focus();
       });
+      section.addEventListener('toggle', () => {
+        if (section.open && trustLan && !pending) load(true);
+      });
+
+      return enabled => {
+        if (trustLan === enabled) return;
+        trustLan = enabled;
+        lock();
+        lockButton.hidden = trustLan;
+        if (section.open && trustLan) load();
+      };
     })();
 
     const serviceCards = document.querySelectorAll('a[data-service]');
@@ -706,6 +719,7 @@
       }
       let pending = false;
       let previousUpdateState;
+      let trustLan = false;
 
       function show(result) {
         const message = result.message ?? '';
@@ -730,6 +744,11 @@
           if (!response.ok) throw new Error();
           const result = await response.json();
           if (pending || updatePending || generation !== updatePollGeneration) return;
+          trustLan = result.trustLan === true;
+          password.required = !trustLan;
+          password.closest('label').hidden = trustLan;
+          if (trustLan) password.value = '';
+          configureLogAccess(trustLan);
           const actions = result.actions ?? ['update'];
           const busy = ['queued', 'running'].includes(result.state);
           updateReady = actions.includes('update') && !busy && result.state !== 'offline';
@@ -786,7 +805,7 @@
           const response = await fetch('/api/update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ password: password.value, action, archive: action === 'restore' ? archives.value : undefined })
+            body: JSON.stringify({ password: trustLan ? undefined : password.value, action, archive: action === 'restore' ? archives.value : undefined })
           });
           if (response.status === 429) {
             show({ message: 'Слишком много попыток. Подожди немного и повтори вход.' });

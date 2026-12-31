@@ -21,7 +21,7 @@ mkdir -p "$install/.media-server-update/public" "$install/src/Monitoring" \
   "$install/media/"{movies,tvshows,anime}
 cp "$root/docker-compose.yml" "$install/docker-compose.yml"
 cp "$root/src/Monitoring/compose.yml" "$install/src/Monitoring/compose.yml"
-UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$install/docker-compose.yml" \
+UPDATER_PASSWORD='' DASHBOARD_TRUST_LAN=false docker compose --project-directory "$install" --file "$install/docker-compose.yml" \
   --env-file /dev/null config --format json |
   jq --arg worker "$1" --arg server "$2" '
     {services: {
@@ -63,4 +63,26 @@ accepted_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
   -H "Origin: http://$address" -H 'Sec-Fetch-Site: same-origin' -H 'Content-Type: application/json' \
   --data '{"action":"update"}' "http://$address/api/update")
 test "$accepted_status" = 202
+
+jq '.services.updater.environment.DASHBOARD_TRUST_LAN = "true"' "$install/compose.json" > "$install/trusted.json"
+mv "$install/trusted.json" "$install/compose.json"
+"${compose[@]}" up -d --no-deps updater
+address=$("${compose[@]}" port updater 8090)
+for attempt in {1..20}; do
+  if curl --silent --fail --max-time 2 "http://$address/api/update" | jq -e '.trustLan == true' >/dev/null; then
+    break
+  fi
+  if [[ "$attempt" == 20 ]]; then exit 1; fi
+  sleep 1
+done
+origin="http://$address"
+curl --silent --fail --max-time 2 -H "Origin: $origin" -H 'Content-Type: application/json' \
+  --data '{"action":"list-backups"}' "$origin/api/update" | jq -e '. == {backups: []}' >/dev/null
+rejected_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
+  -H 'Origin: http://example.invalid' -H 'Content-Type: application/json' \
+  --data '{"action":"list-backups"}' "$origin/api/update")
+test "$rejected_status" = 403
+logs_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
+  -H "Origin: $origin" -H 'Content-Type: application/json' --data '{"minutes":0}' "$origin/api/logs")
+test "$logs_status" = 400
 test ! -f "$install/.env"
