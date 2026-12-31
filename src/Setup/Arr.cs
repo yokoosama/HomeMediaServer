@@ -109,32 +109,42 @@ internal sealed class Arr
         return changed;
     }
 
-    internal void ConfigureRuTracker(string username, string password)
+    internal void ConfigureRuTracker(string username, string password, bool fallback = false)
     {
+        const string primaryLabel = "rutracker-byparr";
+        const string fallbackLabel = "rutracker-flaresolverr";
+        const string fallbackName = "RuTracker.org (FlareSolverr)";
+        var label = fallback ? fallbackLabel : primaryLabel;
+        var proxyName = fallback ? "FlareSolverr (RuTracker)" : "Byparr (RuTracker)";
+        var host = fallback ? "http://flaresolverr:8191" : "http://byparr:8191";
+
+        var tags = Call("tag").Items().ToDictionary(item => item.Text("label"), item => item["id"]!.GetValue<int>());
         var matches = Call("indexer").Items().Where(item => Implementation(item, "rutracker")).ToArray();
-        if (matches.Length > 1)
-            throw new InvalidOperationException("Multiple RuTracker indexers exist; select the Byparr tag in Prowlarr.");
-        var indexer = matches.SingleOrDefault();
+        var tagged = matches.Where(item => Tags(item).Contains(tags.GetValueOrDefault(label))).ToArray();
+        var candidates = tagged.Length > 0 ? tagged : matches.Where(item => fallback
+            ? item.Text("name").Equals(fallbackName, StringComparison.OrdinalIgnoreCase)
+            : !item.Text("name").Equals(fallbackName, StringComparison.OrdinalIgnoreCase)
+                && !Tags(item).Contains(tags.GetValueOrDefault(fallbackLabel))).ToArray();
+        if (candidates.Length > 1)
+            throw new InvalidOperationException($"Multiple RuTracker indexers match the {label} configuration.");
+        var indexer = candidates.SingleOrDefault();
         var proxies = Call("indexerProxy").Items().ToArray();
-        const string proxyName = "Byparr (RuTracker)";
         var proxy = proxies.FirstOrDefault(item => item.Text("name").Equals(proxyName, StringComparison.OrdinalIgnoreCase));
         if (proxy is not null && !Implementation(proxy, "flaresolverr"))
-            throw new InvalidOperationException("The Byparr name is already used by another proxy type.");
+            throw new InvalidOperationException($"The {proxyName} name is already used by another proxy type.");
         var indexerTags = Tags(indexer);
         if (proxies.Any(item => item != proxy && Tags(item).Overlaps(indexerTags)))
             throw new InvalidOperationException("RuTracker already has another proxy tag. Remove it and rerun setup.");
 
-        const string label = "rutracker-byparr";
-        var tag = Call("tag").Items().FirstOrDefault(item => item.Text("label") == label) ??
-            Call("tag", Json.Object(new { label }))!.AsObject();
-        var tagId = tag["id"]!.GetValue<int>();
+        if (!tags.TryGetValue(label, out var tagId))
+            tagId = Call("tag", Json.Object(new { label }))!["id"]!.GetValue<int>();
         if (proxies.Any(item => item != proxy && Tags(item).Contains(tagId)))
-            throw new InvalidOperationException("The rutracker-byparr tag is already assigned to another proxy.");
+            throw new InvalidOperationException($"The {label} tag is already assigned to another proxy.");
 
         var newProxy = proxy is null;
         proxy ??= Schema("indexerProxy", "flaresolverr");
         var proxyTags = Tags(proxy);
-        var proxyChanged = SetFields(proxy, Json.Object(new { host = "http://byparr:8191" }));
+        var proxyChanged = SetFields(proxy, Json.Object(new { host }));
         if (proxyTags.Add(tagId) || proxyChanged || newProxy)
         {
             proxy["name"] = proxyName;
@@ -147,9 +157,7 @@ internal sealed class Arr
         indexer ??= Schema("indexer", "rutracker");
         if (newIndexer)
         {
-            indexer["name"] = "RuTracker.org";
-            indexer["priority"] = 25;
-            indexer["appProfileId"] = Call("appProfile").Items().Min(item => item["id"]!.GetValue<int>());
+            SetIndexerDefaults(indexer, fallback ? fallbackName : "RuTracker.org", fallback ? 35 : 25);
         }
         var indexerChanged = SetFields(indexer, Json.Object(new { username, password }));
         if (indexerTags.Add(tagId) || indexerChanged || newIndexer || !indexer.Flag("enable"))
@@ -158,7 +166,27 @@ internal sealed class Arr
             indexer["tags"] = System.Text.Json.JsonSerializer.SerializeToNode(indexerTags.Order());
             Call(newIndexer ? "indexer" : $"indexer/{indexer.Text("id")}", indexer, newIndexer ? "POST" : "PUT", 120);
         }
-        Console.WriteLine("RuTracker: configured in Prowlarr with Byparr.");
+        Console.WriteLine($"RuTracker: configured in Prowlarr with {proxyName}.");
+    }
+
+    internal void AddPublicIndexer(string definitionName, int priority)
+    {
+        if (Call("indexer").Items().Any(item => item.Text("definitionName") == definitionName))
+            return;
+
+        var indexer = Call("indexer/schema").Items().FirstOrDefault(item =>
+            Implementation(item, "cardigann") && item.Text("definitionName") == definitionName)
+            ?? throw new InvalidOperationException($"Prowlarr does not provide the {definitionName} indexer definition.");
+        SetIndexerDefaults(indexer, indexer.Text("name"), priority);
+        Call("indexer", indexer, "POST", 120);
+    }
+
+    private void SetIndexerDefaults(JsonObject indexer, string name, int priority)
+    {
+        indexer["name"] = name;
+        indexer["priority"] = priority;
+        indexer["enable"] = true;
+        indexer["appProfileId"] = Call("appProfile").Items().Min(item => item["id"]!.GetValue<int>());
     }
 
     private static HashSet<int> Tags(JsonObject? value) =>
