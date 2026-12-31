@@ -12,3 +12,5 @@ config/sanitarr-config.toml
 bin/
 obj/
 /aspire-output/
+
+/docker-compose.yml
