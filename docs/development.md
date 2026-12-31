@@ -12,7 +12,7 @@
 
 ```sh
 dotnet tool restore
-dotnet aspire publish --output-path ./aspire-output --non-interactive
+dotnet aspire publish --output-path ./aspire-output --non-interactive --nologo
 cp ./aspire-output/docker-compose.yaml ./docker-compose.yml
 ```
 
@@ -26,4 +26,4 @@ cp ./aspire-output/docker-compose.yaml ./docker-compose.yml
 
 В GitHub открой **Actions → Release → Run workflow**, выбери `main` и укажи новый тег формата `v1.2.3`. После успешных тестов и сборок workflow опубликует GitHub Release для проверенного коммита.
 
-Релиз публикует один ZIP с Compose, конфигурацией и исходниками .NET-контейнеров. CI на пул-реквесте и при push в `main` генерирует Compose из AppHost, запускает тесты и проверяет запуск контейнеров. В релизный ZIP попадает тот же Compose, который прошёл проверки в запуске Release. Публикация выполняется отдельным ручным запуском Release.
+Релиз публикует один ZIP с Compose, конфигурацией и исходниками .NET-контейнеров. CI на пул-реквесте и при push в `main` генерирует Compose из AppHost, запускает тесты и проверяет запуск контейнеров. CI сохраняет проверенный `docker-compose.yml` как артефакт `docker-compose`. Задача упаковки скачивает этот артефакт из того же запуска Release и кладёт файл в корень ZIP. Публикация выполняется отдельным ручным запуском Release.

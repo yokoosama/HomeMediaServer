@@ -2,7 +2,7 @@
 
 На Windows и macOS запусти Docker Desktop. На Linux подойдёт Docker Engine с плагином Compose. Нужны Linux-контейнеры и Compose 2.23.1 или новее. Проверь доступность Docker командами `docker info` и `docker compose version`.
 
-1. Скачай `HomeMediaServer-vX.Y.Z.zip` из [GitHub Releases](https://github.com/yokoosama/HomeMediaServer/releases) и распакуй в постоянную папку. Все команды выполняй из папки с `docker-compose.yml`. Для установки из клона сначала [сгенерируй Compose](development.md), затем перейди к шагу 2.
+1. Скачай `HomeMediaServer-vX.Y.Z.zip` из [GitHub Releases](https://github.com/yokoosama/HomeMediaServer/releases) и распакуй в постоянную папку. Все команды выполняй из папки с `docker-compose.yml`. В ZIP уже есть проверенный `docker-compose.yml`. Для установки из Git-клона [сгенерируй его через Aspire](development.md), затем перейди к шагу 2.
 2. Скопируй [`.env.example`](../.env.example) в `.env`. В PowerShell используй `Copy-Item .env.example .env`, в Bash или Zsh — `cp .env.example .env`. Заполни `JELLYFIN_ADMIN_PASSWORD` для автоматической настройки. Для загрузок через Seerr также задай `QBITTORRENT_PASSWORD`. Значения с символом `$` заключай в одинарные кавычки. На существующей установке используй действующие данные.
 3. Подготовь каталоги [медиатеки](#медиатека) и запусти стек.
 
@@ -44,5 +44,7 @@
 После настройки учётных записей добавь в `.env` строку `JELLYFIN_BIND_IP=0.0.0.0` и выполни `docker compose up -d`. Это откроет Jellyfin и дашборд в сети. На Windows IPv4 сервера можно посмотреть командой `ipconfig`. В приложении ТВ введи, например, `http://192.168.1.50:8096`, подставив IP сервера и значение `JELLYFIN_PORT`.
 
 Если нужны и веб-интерфейсы Seerr, qBittorrent, Radarr, Sonarr и Prowlarr, задай `LAN_BIND_IP=0.0.0.0`. По умолчанию он равен `127.0.0.1`. Для внешних ссылок в Seerr задай `PUBLIC_HOST` равным LAN IP или имени сервера. После правок выполни `docker compose up -d` и повтори запуск `setup`. Дашборд доступен по адресу вида `http://192.168.1.50:8080`.
+
+Grafana по умолчанию использует ту же привязку, что и дашборд. Чтобы оставить веб-интерфейс логов доступным только на сервере, задай `GRAFANA_BIND_IP=127.0.0.1` и выполни `docker compose up -d`.
 
 Если сервис недоступен, проверь [диагностику](troubleshooting.md).
