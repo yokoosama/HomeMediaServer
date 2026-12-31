@@ -79,6 +79,9 @@ jobs:
           dotnet-version: 10.0.x
       - name: Generate Compose with published image digests
         run: |
+          set -euo pipefail
+          HMS_RELEASE_DASHBOARD_REVISION=$(git rev-parse HEAD:src/Dashboard)
+          export HMS_RELEASE_DASHBOARD_REVISION
           dotnet tool restore
           dotnet aspire publish --output-path ./aspire-output --non-interactive --nologo
           cp ./aspire-output/docker-compose.yaml ./docker-compose.yml
@@ -96,15 +99,17 @@ jobs:
           git archive "$GITHUB_SHA" -- .env.example LICENSE README.md config \
             src/Dashboard src/Monitoring src/Updater/refresh-worker.sh | tar -x -C "$package"
           cp ./docker-compose.yml "$package/docker-compose.yml"
+          dashboard_revision=$(git rev-parse HEAD:src/Dashboard)
           (
             cd "$package"
             docker compose --env-file .env.example --profile '*' config --format json |
               jq -e --arg server "$HMS_RELEASE_SERVER_IMAGE" --arg setup "$HMS_RELEASE_SETUP_IMAGE" \
-                --arg worker "$HMS_RELEASE_UPDATER_IMAGE" '
+                --arg worker "$HMS_RELEASE_UPDATER_IMAGE" --arg dashboard "$dashboard_revision" '
                 ([.services[] | has("build")] | any | not) and
                 (.services.updater.image == $server) and
                 (.services.setup.image == $setup) and
-                (.services["release-worker"].image == $worker)
+                (.services["release-worker"].image == $worker) and
+                (.services.dashboard.labels["io.github.yokoosama.homemediaserver.dashboard-revision"] == $dashboard)
               ' >/dev/null
           )
           jq -n --arg tag "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
