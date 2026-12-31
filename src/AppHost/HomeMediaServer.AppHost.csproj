@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Server/ServiceLogQuery.cs" Link="ServiceLogQuery.cs" />
     <PackageReference Include="Aspire.Hosting.Docker" Version="13.6.5" />
     <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>

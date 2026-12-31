@@ -81,6 +81,9 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         Assert.NotNull(services["release-worker"]);
         Assert.Null(services["loki"]!["ports"]);
         Assert.Null(services["alloy"]!["ports"]);
+        var updaterNetworks = services["updater"]!["networks"]!.AsObject();
+        Assert.True(updaterNetworks.ContainsKey("default"));
+        Assert.True(updaterNetworks.ContainsKey("logs"));
         var grafana = services["grafana"]!;
         Assert.True(grafana["networks"]!.AsObject().ContainsKey("logs"));
         Assert.Equal("media-stack_grafana-data", model["volumes"]!["grafana-data"]!["name"]!.GetValue<string>());

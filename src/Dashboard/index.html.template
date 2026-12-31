@@ -102,6 +102,26 @@
     #activity li + li { margin-top: .5rem; }
     #activity progress { display: block; width: 100%; margin-top: .25rem; accent-color: var(--accent); }
     #activity [data-warning] { color: #ffb8a7; }
+    #service-logs { background: var(--surface); border: 1px solid var(--line); border-radius: .85rem; }
+    #service-logs > summary { cursor: pointer; font-weight: 650; padding: .8rem 1rem; }
+    #service-logs > summary::marker { color: var(--accent); }
+    .logs-content { border-top: 1px solid var(--line); padding: .85rem 1rem 1rem; }
+    .logs-toolbar, .logs-toolbar form { display: flex; flex-flow: row wrap; gap: .55rem; align-items: end; }
+    .logs-toolbar form { flex: 1 1 28rem; }
+    .logs-toolbar label { flex: 1 1 7rem; width: auto; min-width: 0; font-size: .82rem; }
+    .logs-toolbar input, .logs-toolbar select { width: 100%; }
+    .logs-grafana { color: var(--accent); }
+    .logs-table { max-height: 27rem; overflow: auto; border: 1px solid var(--line); margin-top: .75rem; }
+    .logs-table table { width: 100%; min-width: 44rem; border-collapse: collapse; text-align: left; }
+    .logs-table th, .logs-table td { border-bottom: 1px solid var(--line); padding: .55rem .65rem; vertical-align: top; }
+    .logs-table th { position: sticky; top: 0; background: var(--surface); font-size: .8rem; }
+    .logs-table td { font: .8rem/1.45 ui-monospace, monospace; overflow-wrap: anywhere; }
+    .logs-table td:first-child, .logs-table summary { white-space: nowrap; }
+    .logs-table summary { cursor: pointer; color: var(--accent); }
+    .logs-table pre { margin: .45rem 0 0; min-width: 12rem; max-width: 26rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .logs-table [data-level="error"], .logs-table [data-level="critical"] { color: #ff909e; }
+    .logs-table [data-level="warning"] { color: var(--accent); }
+    .logs-table [data-level="info"] { color: #78dca9; }
     #updater { padding: clamp(1rem, 3vw, 1.5rem); background: var(--surface); border: 1px solid var(--line); border-radius: .85rem; }
     form, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
     form { align-items: stretch; flex-direction: column; }
@@ -137,7 +157,7 @@
       </div>
       <nav class="header-links" aria-label="Разделы панели">
         <a href="#activity">Активность</a>
-        <a class="logs-link" data-port="${GRAFANA_PORT}">Логи ↗</a>
+        <a href="#service-logs" id="logs-nav">Логи</a>
       </nav>
     </header>
     <nav aria-label="Сервисы">
@@ -171,6 +191,40 @@
         <div class="card recent"><h3>Недавно добавлено</h3><div id="media-imports"></div></div>
       </div>
     </section>
+    <details class="group" id="service-logs">
+      <summary>Логи сервисов</summary>
+      <div class="logs-content">
+        <p><a class="logs-grafana" data-port="${GRAFANA_PORT}" data-path="/d/home-media-service-logs" target="_blank" rel="noopener noreferrer">Открыть в Grafana ↗</a></p>
+        <form id="logs-unlock">
+          <div class="actions">
+            <label>Пароль обслуживания<input type="password" required></label>
+            <button type="submit">Показать логи</button>
+          </div>
+        </form>
+        <div id="logs-view" hidden>
+          <div class="logs-toolbar">
+            <form id="logs-filters">
+              <label>Сервис<select name="service"><option value="">Все</option></select></label>
+              <label>Период<select name="minutes"><option value="15">15 минут</option><option value="60" selected>1 час</option><option value="360">6 часов</option><option value="1440">24 часа</option></select></label>
+              <label>Операция<select name="operation"><option value="">Все</option></select></label>
+              <label>Статус<select name="status"><option value="">Все</option></select></label>
+              <label>Уровень<select name="level"><option value="">Все</option><option value="trace">Trace</option><option value="debug">Debug</option><option value="info">Info</option><option value="warning">Warning</option><option value="error">Error</option><option value="critical">Critical</option></select></label>
+              <label>Поиск<input type="search" name="search" maxlength="500" placeholder="Текст записи"></label>
+              <button type="submit">Найти</button>
+            </form>
+            <button type="button" id="logs-top" aria-label="К свежим записям">↑</button>
+            <button type="button" id="logs-lock">Закрыть доступ</button>
+          </div>
+          <div class="logs-table" id="logs-scroll">
+            <table aria-label="Логи сервисов">
+              <thead><tr><th>Время</th><th>Сервис</th><th>Операция</th><th>Статус</th><th>Уровень</th><th>Сообщение</th><th>Оригинал</th></tr></thead>
+              <tbody id="logs-rows"></tbody>
+            </table>
+          </div>
+        </div>
+        <output id="logs-status" aria-live="polite"></output>
+      </div>
+    </details>
     <section class="group" id="updater" aria-labelledby="maintenance-title" hidden>
       <h2 id="maintenance-title">Обслуживание</h2>
       <form aria-label="Обслуживание медиасервера">
@@ -320,11 +374,164 @@
       refresh();
     })();
     for (const link of document.querySelectorAll('a[data-port]')) {
-      const url = new URL('/', window.location.href);
+      const url = new URL(link.dataset.path || '/', window.location.href);
       url.protocol = 'http:';
       url.port = link.dataset.port;
       link.href = url.href;
     }
+
+    (() => {
+      const byId = id => document.getElementById(id);
+      const section = byId('service-logs');
+      const unlock = byId('logs-unlock');
+      const password = unlock.querySelector('input');
+      const unlockButton = unlock.querySelector('button');
+      const filters = byId('logs-filters');
+      const field = name => filters.elements.namedItem(name);
+      const view = byId('logs-view');
+      const rows = byId('logs-rows');
+      const status = byId('logs-status');
+      const scroll = byId('logs-scroll');
+      const date = new Intl.DateTimeFormat('ru', { dateStyle: 'short', timeStyle: 'medium' });
+      let credential = '';
+      let options = [];
+      let loadedPeriod = '';
+      let pending;
+
+      byId('logs-nav').addEventListener('click', () => { section.open = true; });
+      byId('logs-top').addEventListener('click', () => scroll.scrollTo({ top: 0 }));
+
+      function setOptions(name, values) {
+        const select = field(name);
+        const previous = select.value;
+        const available = [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b));
+        select.replaceChildren(new Option('Все', ''), ...available.map(value => new Option(value, value)));
+        select.value = available.includes(previous) ? previous : '';
+      }
+
+      function updateOptions() {
+        const service = field('service').value;
+        const matching = options.filter(row => !service || row.service === service);
+        setOptions('operation', matching.map(row => row.operation));
+        setOptions('status', matching.map(row => row.status));
+      }
+
+      function showRows(entries) {
+        rows.replaceChildren();
+        for (const entry of entries) {
+          const tr = rows.insertRow();
+          for (const value of [date.format(new Date(entry.timestamp)), entry.service, entry.operation, entry.status]) {
+            tr.insertCell().textContent = value || '—';
+          }
+          const level = tr.insertCell();
+          level.dataset.level = entry.level || '';
+          level.textContent = entry.level || '—';
+          tr.insertCell().textContent = entry.message;
+          const original = document.createElement('details');
+          const summary = document.createElement('summary');
+          summary.textContent = 'Строка';
+          const text = document.createElement('pre');
+          text.textContent = entry.original;
+          original.append(summary, text);
+          tr.insertCell().append(original);
+        }
+        scroll.scrollTop = 0;
+      }
+
+      function lock() {
+        pending?.abort();
+        pending = undefined;
+        credential = '';
+        password.value = '';
+        options = [];
+        loadedPeriod = '';
+        filters.reset();
+        for (const name of ['service', 'operation', 'status']) setOptions(name, []);
+        rows.replaceChildren();
+        view.hidden = true;
+        unlock.hidden = false;
+        unlockButton.disabled = false;
+        scroll.removeAttribute('aria-busy');
+        status.textContent = '';
+      }
+
+      async function load(refreshOptions = false) {
+        pending?.abort();
+        const current = new AbortController();
+        pending = current;
+        const minutes = field('minutes').value;
+        const service = field('service').value;
+        const operation = field('operation').value;
+        const requestedStatus = field('status').value;
+        const includeOptions = refreshOptions || loadedPeriod !== minutes || view.hidden;
+        status.textContent = 'Загружаем логи…';
+        scroll.setAttribute('aria-busy', 'true');
+        try {
+          const response = await fetch('/api/logs', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              password: credential, minutes: Number(minutes), service: service || null,
+              operation, status: requestedStatus, level: field('level').value,
+              search: field('search').value, includeOptions
+            }),
+            signal: current.signal
+          });
+          const payload = await response.json().catch(() => null);
+          if (current.signal.aborted) return;
+          if (!response.ok) {
+            if (response.status === 403) lock();
+            status.textContent = payload?.message || 'Не удалось получить логи.';
+            return;
+          }
+          if (includeOptions) {
+            options = payload.options;
+            loadedPeriod = minutes;
+            setOptions('service', options.map(row => row.service));
+            updateOptions();
+            if (service !== field('service').value || operation !== field('operation').value ||
+                requestedStatus !== field('status').value) {
+              await load();
+              return;
+            }
+          }
+          unlock.hidden = true;
+          view.hidden = false;
+          password.value = '';
+          showRows(payload.rows);
+          status.textContent = payload.rows.length === 0 ? 'Совпадений нет.' :
+            payload.rows.length === payload.limit ? 'Показаны последние 200 совпадений.' : '';
+        } catch {
+          if (!current.signal.aborted) status.textContent = 'Не удалось получить логи.';
+        } finally {
+          if (pending === current) {
+            pending = undefined;
+            unlockButton.disabled = false;
+            scroll.removeAttribute('aria-busy');
+          }
+        }
+      }
+
+      unlock.addEventListener('submit', event => {
+        event.preventDefault();
+        credential = password.value;
+        unlockButton.disabled = true;
+        load();
+      });
+      filters.addEventListener('submit', event => {
+        event.preventDefault();
+        load(true);
+      });
+      filters.addEventListener('change', event => {
+        if (event.target.name === 'search') return;
+        if (event.target.name === 'service') updateOptions();
+        load();
+      });
+      byId('logs-lock').addEventListener('click', () => {
+        lock();
+        password.focus();
+      });
+    })();
 
     const serviceCards = document.querySelectorAll('a[data-service]');
     async function refreshServiceHealth() {

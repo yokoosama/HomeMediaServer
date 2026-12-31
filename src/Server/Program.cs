@@ -19,6 +19,16 @@ builder.Services.AddHttpClient("media-activity", client => client.Timeout = Time
         AllowAutoRedirect = false,
         UseProxy = false
     });
+builder.Services.AddHttpClient<DashboardLogs>(client =>
+{
+    client.BaseAddress = new Uri("http://loki:3100");
+    client.Timeout = TimeSpan.FromSeconds(15);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false,
+    UseProxy = false
+});
+builder.Logging.AddFilter("System.Net.Http.HttpClient.DashboardLogs", LogLevel.Warning);
 builder.Services.AddSingleton(services => new MediaActivity(
     services.GetRequiredService<IHttpClientFactory>().CreateClient("media-activity"),
     "/media-config",
@@ -40,6 +50,24 @@ var requestFile = Path.Combine(queue, "request");
 
 app.MapGet("/api/media-activity", (MediaActivity activity) =>
     activity.Snapshot is { } snapshot ? Results.Json(snapshot) : Results.StatusCode(503));
+app.MapPost("/api/logs", async (LogRequest request, DashboardLogs logs, CancellationToken cancellationToken) =>
+{
+    if (request.Password is null || !QueueProtocol.Authenticate(password, request.Password))
+        return Error(403, "Неверный пароль обслуживания.");
+    if (!request.IsValid())
+        return Error(400, "Проверь параметры поиска.");
+    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+    timeout.CancelAfter(TimeSpan.FromSeconds(15));
+    try
+    {
+        return Results.Json(await logs.ReadAsync(request, timeout.Token));
+    }
+    catch (Exception error) when (error is HttpRequestException or JsonException or TimeoutException ||
+        error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+    {
+        return Error(503, "Не удалось получить логи. Попробуй ещё раз или открой Grafana.");
+    }
+});
 app.MapGet("/api/update", () => Results.Json(Status()));
 app.MapPost("/api/update", async (HttpRequest request) =>
 {
