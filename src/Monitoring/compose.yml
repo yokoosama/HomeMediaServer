@@ -11,6 +11,10 @@ services:
     configs:
       - source: grafana-loki
         target: /etc/grafana/provisioning/datasources/loki.yml
+      - source: grafana-dashboards
+        target: /etc/grafana/provisioning/dashboards/home-media.yml
+      - source: grafana-service-logs
+        target: /etc/grafana/dashboards/service-logs.json
     networks: [logs]
     restart: unless-stopped
 
@@ -64,6 +68,66 @@ configs:
           url: http://loki:3100
           isDefault: true
           editable: false
+  grafana-dashboards:
+    content: |
+      apiVersion: 1
+
+      providers:
+        - name: Home Media Server
+          type: file
+          options:
+            path: /etc/grafana/dashboards
+  grafana-service-logs:
+    content: |
+      {
+        "uid": "home-media-service-logs",
+        "title": "Логи сервисов",
+        "schemaVersion": 41,
+        "time": { "from": "now-1h", "to": "now" },
+        "templating": {
+          "list": [
+            {
+              "name": "service",
+              "label": "Сервис",
+              "type": "query",
+              "datasource": { "type": "loki", "uid": "home-media-loki" },
+              "query": {
+                "type": 1,
+                "label": "service_name",
+                "refId": "LokiVariableQueryEditor-VariableQuery"
+              },
+              "refresh": 2,
+              "sort": 1,
+              "multi": true,
+              "includeAll": true,
+              "allValue": ".+",
+              "current": { "text": "All", "value": "$$__all" }
+            }
+          ]
+        },
+        "panels": [
+          {
+            "id": 1,
+            "type": "logs",
+            "title": "Логи",
+            "datasource": { "type": "loki", "uid": "home-media-loki" },
+            "gridPos": { "x": 0, "y": 0, "w": 24, "h": 24 },
+            "options": {
+              "showTime": true,
+              "showLabels": true,
+              "wrapLogMessage": true,
+              "sortOrder": "Descending"
+            },
+            "targets": [
+              {
+                "refId": "A",
+                "queryType": "range",
+                "expr": "{service_name=~\"$${service}\"}"
+              }
+            ]
+          }
+        ]
+      }
   loki-config:
     content: |
       auth_enabled: false
