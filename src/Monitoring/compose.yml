@@ -8,7 +8,9 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_ADMIN_PASSWORD:-admin}"
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./src/Monitoring/grafana-loki.yml:/etc/grafana/provisioning/datasources/loki.yml:ro
+    configs:
+      - source: grafana-loki
+        target: /etc/grafana/provisioning/datasources/loki.yml
     networks: [logs]
     restart: unless-stopped
 
@@ -17,7 +19,9 @@ services:
     command: ["-config.file=/etc/loki/local.yml"]
     volumes:
       - loki-data:/loki
-      - ./src/Monitoring/loki.yml:/etc/loki/local.yml:ro
+    configs:
+      - source: loki-config
+        target: /etc/loki/local.yml
     networks: [logs]
     restart: unless-stopped
 
@@ -29,13 +33,11 @@ services:
     volumes:
       - alloy-data:/var/lib/alloy
       - setup-logs:/setup-logs:ro
-      - ./src/Monitoring/config.alloy:/etc/alloy/config.alloy:ro
-      - type: bind
-        source: "${DOCKER_SOCKET:-/var/run/docker.sock}"
+    configs:
+      - source: alloy-config
+        target: /etc/alloy/config.alloy
+      - source: docker-api-socket
         target: /var/run/docker.sock
-        read_only: true
-        bind:
-          create_host_path: false
     networks: [logs]
     restart: unless-stopped
 
@@ -46,3 +48,128 @@ volumes:
   grafana-data:
   loki-data:
   alloy-data:
+
+configs:
+  docker-api-socket:
+    file: "${DOCKER_SOCKET:-/var/run/docker.sock}"
+  grafana-loki:
+    content: |
+      apiVersion: 1
+
+      datasources:
+        - name: Loki
+          type: loki
+          uid: home-media-loki
+          access: proxy
+          url: http://loki:3100
+          isDefault: true
+          editable: false
+  loki-config:
+    content: |
+      auth_enabled: false
+
+      server:
+        http_listen_port: 3100
+
+      common:
+        instance_addr: 127.0.0.1
+        path_prefix: /loki
+        storage:
+          filesystem:
+            chunks_directory: /loki/chunks
+            rules_directory: /loki/rules
+        replication_factor: 1
+        ring:
+          kvstore:
+            store: inmemory
+
+      schema_config:
+        configs:
+          - from: 2024-01-01
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index:
+              prefix: index_
+              period: 24h
+
+      compactor:
+        working_directory: /loki/compactor
+        retention_enabled: true
+        delete_request_store: filesystem
+
+      limits_config:
+        retention_period: 336h
+        reject_old_samples_max_age: 336h
+  alloy-config:
+    content: |
+      discovery.docker "media" {
+        host             = "unix:///var/run/docker.sock"
+        refresh_interval = "10s"
+        filter {
+          name   = "label"
+          values = ["com.docker.compose.project=" + sys.env("MEDIA_COMPOSE_PROJECT")]
+        }
+      }
+
+      discovery.relabel "media" {
+        targets = discovery.docker.media.targets
+
+        rule {
+          source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+          regex         = "setup"
+          action        = "drop"
+        }
+
+        rule {
+          source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+          target_label  = "service_name"
+        }
+      }
+
+      loki.source.docker "media" {
+        host       = "unix:///var/run/docker.sock"
+        targets    = discovery.relabel.media.output
+        labels     = { project = sys.env("MEDIA_COMPOSE_PROJECT") }
+        forward_to = [loki.write.local.receiver]
+      }
+
+      local.file_match "setup" {
+        path_targets = [{
+          __path__     = "/setup-logs/*.jsonl",
+          project      = sys.env("MEDIA_COMPOSE_PROJECT"),
+          service_name = "setup",
+        }]
+        sync_period = "5s"
+      }
+
+      loki.source.file "setup" {
+        targets    = local.file_match.setup.targets
+        forward_to = [loki.process.setup.receiver]
+      }
+
+      loki.process "setup" {
+        stage.json {
+          expressions = { time = "time", message = "message" }
+        }
+        stage.timestamp {
+          source = "time"
+          format = "RFC3339Nano"
+        }
+        stage.output {
+          source = "message"
+        }
+        stage.label_drop {
+          values = ["filename"]
+        }
+        forward_to = [loki.write.local.receiver]
+      }
+
+      loki.write "local" {
+        endpoint {
+          url = "http://loki:3100/loki/api/v1/push"
+        }
+        wal {
+          enabled = true
+        }
+      }

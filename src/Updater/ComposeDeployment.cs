@@ -94,7 +94,6 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
             token.ThrowIfCancellationRequested();
             if (spec?["build"] is JsonObject build && build["context"]?.GetValue<string>() is { } context)
             {
-                context = RelativeComposePath(context) ?? context;
                 if (!context.StartsWith("./src/", StringComparison.Ordinal))
                 {
                     throw new InvalidOperationException($"Unexpected build context for {service}.");
@@ -116,14 +115,9 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
 
                 var source = volume["source"]!.GetValue<string>();
                 var target = volume["target"]!.GetValue<string>();
-                if (RelativeComposePath(source) is { } relative)
+                if (source.StartsWith("./", StringComparison.Ordinal))
                 {
-                    volume["source"] = HostPath(hostRoot, relative.Replace("$$", "$")).Replace("$", "$$");
-                }
-                else if (service == "alloy" && target == "/var/run/docker.sock" &&
-                    mounts.TryGetValue(target, out var socket))
-                {
-                    volume["source"] = socket.Replace("$", "$$");
+                    volume["source"] = HostPath(hostRoot, source.Replace("$$", "$")).Replace("$", "$$");
                 }
                 else
                 {
@@ -144,11 +138,6 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
 
     internal static void ExcludeRunningUpdater(JsonObject config) =>
         config["services"]!.AsObject().Remove("release-worker");
-
-    // The Compose include loader can remove the leading ./ even with --no-path-resolution.
-    private static string? RelativeComposePath(string path) =>
-        path.StartsWith("./", StringComparison.Ordinal) ? path :
-        Path.IsPathRooted(path) || path.Contains(':') || path.Contains('\\') ? null : "./" + path;
 
     internal static string HostPath(string hostRoot, string relative)
     {

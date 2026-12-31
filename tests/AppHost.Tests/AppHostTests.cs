@@ -17,7 +17,7 @@ public sealed class AppHostTests
         string[] expected =
         [
             "byparr", "dashboard", "flaresolverr", "jellyfin", "jellyseerr", "prowlarr",
-            "qbittorrent", "radarr", "release-worker", "setup", "sonarr", "updater"
+            "qbittorrent", "radarr", "release-worker", "setup", "sonarr", "updater", "worker-refresh"
         ];
         var containers = model.Resources.OfType<ContainerResource>().OrderBy(resource => resource.Name, StringComparer.Ordinal).ToArray();
         Assert.Equal(expected, containers.Select(resource => resource.Name));

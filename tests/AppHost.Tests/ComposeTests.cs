@@ -69,7 +69,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     [Fact]
     public async Task RootComposeIncludesLocalLogsAndSharesTheSetupLogVolume()
     {
-        var model = await compose.ReadModelAsync(PublishedCompose.EntryPoint, useOverrides: true, allProfiles: true);
+        var model = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides: true, allProfiles: true);
         var services = model["services"]!;
         Assert.NotNull(services["release-worker"]);
         Assert.Null(services["loki"]!["ports"]);
@@ -81,6 +81,23 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
             Assert.Contains(services[service]!["volumes"]!.AsArray(),
                 mount => mount!["source"]!.GetValue<string>() == "setup-logs");
         }
+    }
+
+    [Fact]
+    public async Task RootComposeCanBeRenderedByTheV132Worker()
+    {
+        var model = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides: false,
+            allProfiles: true, noPathResolution: true);
+        var services = model["services"]!;
+        Assert.Equal("./src/Setup", services["setup"]!["build"]!["context"]!.GetValue<string>());
+        Assert.Equal("./src/Server", services["updater"]!["build"]!["context"]!.GetValue<string>());
+        Assert.Equal("./", Assert.Single(services["worker-refresh"]!["volumes"]!.AsArray())!["source"]!.GetValue<string>());
+        foreach (var service in new[] { "grafana", "loki", "alloy" })
+        {
+            Assert.DoesNotContain(services[service]!["volumes"]!.AsArray(),
+                mount => mount!["type"]!.GetValue<string>() == "bind");
+        }
+        Assert.Equal("/var/run/docker.sock", model["configs"]!["docker-api-socket"]!["file"]!.GetValue<string>());
     }
 
     [Fact]
@@ -105,8 +122,7 @@ public sealed class PublishedCompose : IAsyncLifetime
     private static readonly string Root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../.."));
     private readonly DirectoryInfo output = Directory.CreateTempSubdirectory("home-media-compose-");
 
-    internal static string CheckedInFile => Path.Combine(Root, "src", "AppHost", "docker-compose.yml");
-    internal static string EntryPoint => Path.Combine(Root, "docker-compose.yml");
+    internal static string CheckedInFile => Path.Combine(Root, "docker-compose.yml");
     internal string PublishedFile => Path.Combine(output.FullName, "docker-compose.yaml");
     private string DefaultsFile => Path.Combine(output.FullName, "defaults.env");
 
@@ -122,7 +138,8 @@ public sealed class PublishedCompose : IAsyncLifetime
         return Task.CompletedTask;
     }
 
-    internal async Task<JsonObject> ReadModelAsync(string composeFile, bool useOverrides, bool allProfiles)
+    internal async Task<JsonObject> ReadModelAsync(string composeFile, bool useOverrides, bool allProfiles,
+        bool noPathResolution = false)
     {
         var envFile = useOverrides ? Path.Combine(Root, "tests", "compose-overrides.env") : DefaultsFile;
         List<string> args = ["compose", "--project-directory", Root, "--file", composeFile, "--env-file", envFile];
@@ -131,6 +148,10 @@ public sealed class PublishedCompose : IAsyncLifetime
             args.AddRange(["--profile", "*"]);
         }
         args.AddRange(["config", "--format", "json"]);
+        if (noPathResolution)
+        {
+            args.Add("--no-path-resolution");
+        }
 
         var json = await RunAsync("docker", args, isolateComposeEnvironment: true);
         var model = JsonNode.Parse(json)!.AsObject();
