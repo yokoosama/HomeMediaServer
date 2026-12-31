@@ -49,14 +49,20 @@ app.MapPost("/api/update", async (HttpRequest request) =>
         if (!request.HasJsonContentType() || request.ContentLength is not (>= 1 and <= 4096))
             return Error(400, "Не удалось прочитать запрос.");
         body = (await JsonNode.ParseAsync(request.Body))!.AsObject();
-        var action = body["action"]?.GetValue<string>() ?? "update";
+        var requestedAction = body["action"]?.GetValue<string>();
+        var action = requestedAction ?? "update";
         if (action is not ("update" or "export" or "backup" or "list-backups" or "restore"))
             return Error(400, "Не удалось прочитать запрос.");
         var supplied = body["password"]?.GetValue<string>();
-        if (supplied is null)
-            return Error(400, "Не удалось прочитать запрос.");
-        if (!QueueProtocol.Authenticate(password, supplied))
-            return Error(403, "Неверный пароль обновления.");
+        if (requestedAction == "update" && supplied is null)
+        {
+            if (!QueueProtocol.AllowsUpdateOrigin(request))
+                return Error(403, "Открой дашборд сервера, чтобы подтвердить обновление.");
+        }
+        else if (supplied is null || !QueueProtocol.Authenticate(password, supplied))
+        {
+            return Error(403, "Неверный пароль обслуживания.");
+        }
 
         var status = Status(includeBackups: true);
         var backups = status["backups"]?.AsArray() ?? [];
@@ -129,6 +135,15 @@ internal static partial class QueueProtocol
         }
         finally { File.Delete(staging); }
         return password;
+    }
+
+    internal static bool AllowsUpdateOrigin(HttpRequest request)
+    {
+        var origin = request.Headers.Origin;
+        var fetchSite = request.Headers["Sec-Fetch-Site"];
+        return origin.Count == 1 && string.Equals(origin[0],
+            $"{request.Scheme}://{request.Host}", StringComparison.OrdinalIgnoreCase) &&
+            (fetchSite.Count == 0 || fetchSite.Count == 1 && fetchSite[0] == "same-origin");
     }
 
     internal static bool Authenticate(string expected, string supplied) =>

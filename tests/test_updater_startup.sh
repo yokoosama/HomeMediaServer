@@ -25,7 +25,7 @@ UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$insta
   --env-file /dev/null config --format json |
   jq --arg worker "$1" --arg server "$2" '
     {services: {
-      updater: (.services.updater | del(.build) | .image = $server | .ports = [{target: 8090, host_ip: "127.0.0.1"}]),
+      updater: (.services.updater | del(.build, .networks) | .image = $server | .ports = [{target: 8090, host_ip: "127.0.0.1"}]),
       "release-worker": (.services["release-worker"] | del(.build) | .image = $worker)
     }} |
     # Give the fixture its own volumes even when the real stack names them explicitly.
@@ -50,4 +50,17 @@ done
 bad_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
   -H 'Content-Type: application/json' --data '{"password":"incorrect","action":"update"}' "http://$address/api/update")
 test "$bad_status" = 403
+protected_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' --data '{"action":"backup"}' "http://$address/api/update")
+test "$protected_status" = 403
+for origin in '' 'http://example.invalid'; do
+  rejected_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
+    -H "Origin: $origin" -H 'Content-Type: application/json' \
+    --data '{"action":"update"}' "http://$address/api/update")
+  test "$rejected_status" = 403
+done
+accepted_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
+  -H "Origin: http://$address" -H 'Sec-Fetch-Site: same-origin' -H 'Content-Type: application/json' \
+  --data '{"action":"update"}' "http://$address/api/update")
+test "$accepted_status" = 202
 test ! -f "$install/.env"
