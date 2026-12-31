@@ -29,10 +29,14 @@ internal static partial class ReleaseArchive
             ExtractEntry(entry.FullName, contents, entry.Length, directory);
         }
 
-        string[] required = ["docker-compose.yml", ".env.example", "release-version.json", "src/Updater/Dockerfile", "src/Setup/Dockerfile", "src/Server/Dockerfile"];
+        string[] required = ["docker-compose.yml", ".env.example", "release-version.json"];
         var hasDashboard = new[] { "src/Dashboard", "dashboard" }.Any(directory =>
             files.Contains(directory + "/index.html.template") && files.Contains(directory + "/default.conf"));
-        if (!hasDashboard || required.Any(path => !files.Contains(path)))
+        string[] buildFiles = ["src/Updater/Dockerfile", "src/Setup/Dockerfile", "src/Server/Dockerfile"];
+        var hasRuntimeFiles = files.Contains("src/Monitoring/compose.yml") && files.Contains("src/Updater/refresh-worker.sh") &&
+            files.Contains("src/Dashboard/index.html.template") && files.Contains("src/Dashboard/default.conf");
+        var hasInstallFiles = buildFiles.Any(files.Contains) ? buildFiles.All(files.Contains) : hasRuntimeFiles;
+        if (!hasDashboard || !hasInstallFiles || required.Any(path => !files.Contains(path)))
         {
             throw new InvalidOperationException("The release archive is missing required installation files.");
         }

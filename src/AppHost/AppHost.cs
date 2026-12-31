@@ -338,11 +338,12 @@ void Add(string name, string image, Action<Service> configure)
 
 void AddBuilt(string name, string project, Action<Service> configure)
 {
+    var image = Environment.GetEnvironmentVariable($"HMS_RELEASE_{project.ToUpperInvariant()}_IMAGE");
     builder.AddDockerfile(name, "../" + project)
         .PublishAsDockerComposeService((_, service) =>
         {
-            service.Image = null;
-            service.Build = new Build { Context = "./src/" + project };
+            service.Image = image;
+            service.Build = image is null ? new Build { Context = "./src/" + project } : null;
             service.Networks.Clear();
             service.Restart = "unless-stopped";
             configure(service);

@@ -16,10 +16,20 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         {
             throw new InvalidOperationException("The release has no core services.");
         }
-        await model.Docker.RequireComposeAsync("Could not build the release services.",
-            "--profile", "setup", "build", "updater", "setup");
+        var buildServices = new[] { "updater", "setup" }.Where(service => services[service]?["build"] is not null).ToArray();
+        if (buildServices.Length != 0)
+        {
+            await model.Docker.RequireComposeAsync("Could not build the release services.",
+                ["--profile", "setup", "build", .. buildServices]);
+        }
+        else
+        {
+            await model.Docker.RequireComposeAsync("Could not download the release images.",
+                "--profile", "setup", "pull", "--policy", "missing", "updater", "setup");
+        }
+
         await model.Docker.RequireComposeAsync("Could not start the new release.",
-            ["up", "-d", "--wait", "--wait-timeout", "180", "--pull", "always", .. core]);
+            ["up", "-d", "--wait", "--wait-timeout", "180", "--pull", buildServices.Length == 0 ? "missing" : "always", .. core]);
 
         // Bind-mounted individual files may still refer to the old inode after an atomic replacement.
         await model.Docker.RequireComposeAsync("Could not reload the dashboard and request API.",

@@ -80,6 +80,35 @@ public sealed class ReleaseUpdaterTests : IDisposable
     }
 
     [Fact]
+    public async Task InstallsAnImageArchiveWithoutBuildSourcesAndKeepsLocalData()
+    {
+        PrepareInstallation();
+        Write("release-files.json", """["src/Updater/Dockerfile","scripts/obsolete.py"]""");
+        var files = Files();
+        files.Remove("src/Updater/Dockerfile");
+        files.Remove("src/Setup/Dockerfile");
+        files.Remove("src/Server/Dockerfile");
+        files.Add("src/Monitoring/compose.yml", "monitoring compose");
+        files.Add("src/Updater/refresh-worker.sh", "refresh script");
+        using var http = CreateHttp(MakeArchive(files));
+        var worker = new ReleaseWorker(root, new DockerCli(root, default), default);
+
+        var applied = await worker.ApplyLatestAsync(new ReleaseClient(http), (path, _) =>
+        {
+            Assert.Equal(root, path);
+            Assert.Equal("refresh script", Read("src/Updater/refresh-worker.sh"));
+            Assert.False(File.Exists(Path.Combine(root, "src/Updater/Dockerfile")));
+            return Task.CompletedTask;
+        });
+
+        Assert.Equal(NewTag, applied);
+        Assert.Contains(NewTag, Read(".media-server-update/public/version.json"));
+        Assert.Equal("LOCAL_SECRET=keep", Read(".env"));
+        Assert.Equal("custom preferences", Read("config/jellyfin/user.json"));
+        Assert.Equal("library data", Read("media/movies/local.txt"));
+    }
+
+    [Fact]
     public async Task RestoresThePreviousFilesWhenActivationFails()
     {
         PrepareInstallation();

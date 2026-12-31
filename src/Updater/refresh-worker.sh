@@ -34,8 +34,14 @@ refresh() (
     worker=$(compose ps -q release-worker) || exit 1
     test -n "$worker" || exit 1
     running=$(docker inspect --format '{{.Image}}' "$worker") || exit 1
-    compose build release-worker || exit 1
-    desired=$(docker image inspect --format '{{.Id}}' "$project-release-worker") || exit 1
+    image=$(compose config --images release-worker) || exit 1
+    test -n "$image" || exit 1
+    if test "$image" = "$project-release-worker"; then
+        compose build release-worker || exit 1
+    elif ! docker image inspect "$image" >/dev/null 2>&1; then
+        compose pull release-worker || exit 1
+    fi
+    desired=$(docker image inspect --format '{{.Id}}' "$image") || exit 1
     if test "$running" != "$desired"; then
         exec 9>.media-server-start.lock
         flock -n 9 || exit 1
