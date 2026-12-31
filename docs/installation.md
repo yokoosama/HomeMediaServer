@@ -1,0 +1,48 @@
+# Установка
+
+На Windows и macOS запусти Docker Desktop. На Linux подойдёт Docker Engine с плагином Compose. Нужны Linux-контейнеры и Compose 2.23.1 или новее. Проверь доступность Docker командами `docker info` и `docker compose version`.
+
+1. Скачай `HomeMediaServer-vX.Y.Z.zip` из [GitHub Releases](https://github.com/yokoosama/HomeMediaServer/releases) и распакуй в постоянную папку. Все команды выполняй из папки с `docker-compose.yml`. Для установки из клона сначала [сгенерируй Compose](development.md), затем перейди к шагу 2.
+2. Скопируй [`.env.example`](../.env.example) в `.env`. В PowerShell используй `Copy-Item .env.example .env`, в Bash или Zsh — `cp .env.example .env`. Заполни `JELLYFIN_ADMIN_PASSWORD` для автоматической настройки. Для загрузок через Seerr также задай `QBITTORRENT_PASSWORD`. Значения с символом `$` заключай в одинарные кавычки. На существующей установке используй действующие данные.
+3. Подготовь каталоги [медиатеки](#медиатека) и запусти стек.
+
+   ```sh
+   docker compose up -d --wait
+   docker compose ps
+   ```
+
+4. Для новой установки с qBittorrent посмотри временный пароль через `docker compose logs --tail 100 qbittorrent` и укажи его в `QBITTORRENT_INITIAL_PASSWORD`. Затем запусти настройку. После успешного запуска удали временный пароль из `.env`.
+
+   ```sh
+   docker compose run --rm --no-deps -T setup
+   ```
+
+5. Открой [дашборд](http://localhost:8080) на сервере и войди в Jellyfin. Для ручной настройки локальной медиатеки можно пропустить запуск `setup` и пройти мастер Jellyfin, указав пути из таблицы ниже. Для запросов на загрузку войди в [Seerr](services/seerr.md) через Jellyfin и добавь [индексатор в Prowlarr](services/prowlarr.md).
+
+## Медиатека
+
+По умолчанию используется `MEDIA_ROOT=./media`. В релизном ZIP четыре пустых каталога уже есть. При установке из Git или при смене корня создай каталоги перед запуском. Для абсолютного пути используй прямые слеши, например `MEDIA_ROOT=D:/media`.
+
+| Папка под `MEDIA_ROOT` | Путь в контейнерах |
+| --- | --- |
+| `movies` | Radarr — `/data/movies`, Jellyfin — `/library/movies` |
+| `tvshows` | Sonarr — `/data/tvshows`, Jellyfin — `/library/tvshows` |
+| `anime` | Sonarr — `/data/anime`, Jellyfin — `/library/anime` |
+| `torrents` | qBittorrent, Radarr и Sonarr — `/data/torrents` |
+
+| Общий параметр | Значение по умолчанию и назначение |
+| --- | --- |
+| `TZ` | `Europe/Ljubljana`. Часовой пояс Jellyfin, Seerr, qBittorrent, Radarr, Sonarr, Prowlarr и FlareSolverr. |
+| `PUID`, `PGID` | `1000` и `1000`. UID и GID процессов qBittorrent, Radarr, Sonarr и Prowlarr. На Linux выдай этому пользователю и группе доступ к нужным каталогам. |
+| `COMPOSE_PROJECT_NAME` | `media-stack`. Имя проекта, от которого зависят имена томов и фильтр логов. Сохрани имя при переносе существующей установки. |
+| `DOCKER_SOCKET` | `/var/run/docker.sock`. Путь к сокету Docker для обновлятора и сбора логов. |
+
+Базы сервисов хранятся в именованных томах Docker. При переезде сохрани тома, `.env`, медиатеку и локальные файлы `config/jellyfin`. Для установки со старыми путями см. [порядок переноса](migration.md).
+
+## Доступ из домашней сети
+
+После настройки учётных записей добавь в `.env` строку `JELLYFIN_BIND_IP=0.0.0.0` и выполни `docker compose up -d`. Это откроет Jellyfin и дашборд в сети. На Windows IPv4 сервера можно посмотреть командой `ipconfig`. В приложении ТВ введи, например, `http://192.168.1.50:8096`, подставив IP сервера и значение `JELLYFIN_PORT`.
+
+Если нужны и веб-интерфейсы Seerr, qBittorrent, Radarr, Sonarr и Prowlarr, задай `LAN_BIND_IP=0.0.0.0`. По умолчанию он равен `127.0.0.1`. Для внешних ссылок в Seerr задай `PUBLIC_HOST` равным LAN IP или имени сервера. После правок выполни `docker compose up -d` и повтори запуск `setup`. Дашборд доступен по адресу вида `http://192.168.1.50:8080`.
+
+Если сервис недоступен, проверь [диагностику](troubleshooting.md).

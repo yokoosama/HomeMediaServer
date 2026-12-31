@@ -1,0 +1,29 @@
+# Разработка
+
+| Проект | Назначение |
+| --- | --- |
+| `src/AppHost` | Aspire-модель сервисов и генерация Compose. |
+| `src/Server` | ASP.NET Core API дашборда. Проверяет пароль и передаёт команды через общую очередь. В Compose это сервис `updater`. |
+| `src/Updater` | Проверяет стабильные релизы, скачивает ZIP, применяет Compose и выполняет операции обслуживания. В Compose это `release-worker`. |
+| `src/Setup` | Настраивает медиасервисы по HTTP и экспортирует, копирует и восстанавливает настройки Jellyfin. В Compose это сервис `setup`. |
+| `tests` | .NET-тесты для четырёх проектов и проверка запуска контейнеров API и обновлятора. |
+
+Для запуска стека из клона сгенерируй Compose из корня репозитория. Понадобятся SDK .NET 10 и Docker Compose.
+
+```sh
+dotnet tool restore
+dotnet aspire publish --output-path ./aspire-output --non-interactive
+cp ./aspire-output/docker-compose.yaml ./docker-compose.yml
+```
+
+В PowerShell вместо `cp` можно использовать `Copy-Item`. После генерации следуй [инструкции установки](installation.md) со второго шага. Файл `docker-compose.yml` игнорируется Git. После изменений в AppHost повтори генерацию, если запускаешь стек из клона.
+
+Для локальной проверки выполни `dotnet tool restore` и `dotnet test HomeMediaServer.slnx`. Тесты AppHost сами генерируют Compose во временной папке.
+
+Установка использует готовый `docker-compose.yml`. Для запуска релиза на хосте нужны Docker и Compose. .NET работает внутри контейнеров.
+
+## Публикация релиза
+
+В GitHub открой **Actions → Release → Run workflow**, выбери `main` и укажи новый тег формата `v1.2.3`. После успешных тестов и сборок workflow опубликует GitHub Release для проверенного коммита.
+
+Релиз публикует один ZIP с Compose, конфигурацией и исходниками .NET-контейнеров. CI на пул-реквесте и при push в `main` генерирует Compose из AppHost, запускает тесты и проверяет запуск контейнеров. В релизный ZIP попадает тот же Compose, который прошёл проверки в запуске Release. Публикация выполняется отдельным ручным запуском Release.
