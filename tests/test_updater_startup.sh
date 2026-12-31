@@ -12,12 +12,13 @@ cleanup() {
     "${compose[@]}" ps --all >&2 || true
     "${compose[@]}" logs >&2 || true
   fi
-  "${compose[@]}" down >/dev/null 2>&1 || true
+  "${compose[@]}" down --volumes >/dev/null 2>&1 || true
   rm -rf "$install"
 }
 trap cleanup EXIT
 
-mkdir -p "$install/.media-server-update/public" "$install/src/Monitoring"
+mkdir -p "$install/.media-server-update/public" "$install/src/Monitoring" \
+  "$install/media/"{movies,tvshows,anime}
 cp "$root/docker-compose.yml" "$install/docker-compose.yml"
 cp "$root/src/Monitoring/compose.yml" "$install/src/Monitoring/compose.yml"
 UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$install/docker-compose.yml" \
@@ -26,7 +27,10 @@ UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$insta
     {services: {
       updater: (.services.updater | del(.build) | .image = $server | .ports = [{target: 8090, host_ip: "127.0.0.1"}]),
       "release-worker": (.services["release-worker"] | del(.build) | .image = $worker)
-    }}
+    }} |
+    # Give the fixture its own volumes even when the real stack names them explicitly.
+    .volumes = (reduce (.services[].volumes[]? | select(.type == "volume").source) as $name
+      ({}; .[$name] = {}))
   ' > "$install/compose.json"
 
 "${compose[@]}" up -d
