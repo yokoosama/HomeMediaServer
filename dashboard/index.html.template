@@ -16,6 +16,8 @@
     body { margin: 0; }
     main { max-width: 67rem; margin: auto; padding: clamp(1.5rem, 5vw, 4rem) 1rem; }
     header { padding-bottom: 1.5rem; border-bottom: 1px solid #35445c; }
+    .heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+    .logs-link { padding: .6rem .85rem; }
     h1 { font-size: clamp(2rem, 6vw, 3.5rem); margin: 0; }
     h2 { font-size: 1.25rem; margin: 0 0 .85rem; }
     #version { color: #bbcae0; margin: .55rem 0 0; overflow-wrap: anywhere; }
@@ -69,7 +71,10 @@
 <body>
   <main>
     <header>
-      <h1>Медиасервер</h1>
+      <div class="heading">
+        <h1>Медиасервер</h1>
+        <a class="card logs-link" data-port="${GRAFANA_PORT}">Логи</a>
+      </div>
       <p id="version">Проверяем версию…</p>
     </header>
     <nav aria-label="Сервисы">

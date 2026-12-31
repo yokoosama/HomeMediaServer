@@ -67,7 +67,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     }
 
     [Fact]
-    public async Task RootComposeIncludesLocalLogsAndSharesTheSetupLogVolume()
+    public async Task RootComposePublishesGrafanaAlongsideTheDashboard()
     {
         var model = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides: true, allProfiles: true);
         var services = model["services"]!;
@@ -75,7 +75,13 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         Assert.Null(services["loki"]!["ports"]);
         Assert.Null(services["alloy"]!["ports"]);
         var grafanaPort = Assert.Single(services["grafana"]!["ports"]!.AsArray())!;
-        Assert.Equal("127.0.0.1", grafanaPort["host_ip"]!.GetValue<string>());
+        Assert.Equal("192.0.2.10", grafanaPort["host_ip"]!.GetValue<string>());
+        Assert.Equal("13000", grafanaPort["published"]!.GetValue<string>());
+        Assert.Equal("13000", services["dashboard"]!["environment"]!["GRAFANA_PORT"]!.GetValue<string>());
+
+        var defaults = await compose.ReadModelAsync(PublishedCompose.CheckedInFile, useOverrides: false, allProfiles: false);
+        var defaultGrafanaPort = Assert.Single(defaults["services"]!["grafana"]!["ports"]!.AsArray())!;
+        Assert.Equal("127.0.0.1", defaultGrafanaPort["host_ip"]!.GetValue<string>());
         foreach (var service in new[] { "setup", "alloy" })
         {
             Assert.Contains(services[service]!["volumes"]!.AsArray(),

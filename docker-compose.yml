@@ -11,6 +11,7 @@ services:
       PROWLARR_PORT: "${PROWLARR_PORT:-9696}"
       SEERR_PORT: "${SEERR_PORT:-5055}"
       JELLYFIN_PORT: "${JELLYFIN_PORT:-8096}"
+      GRAFANA_PORT: "${GRAFANA_PORT:-3000}"
     ports:
     - "${JELLYFIN_BIND_IP:-${LAN_BIND_IP:-127.0.0.1}}:${DASHBOARD_PORT:-8080}:80"
     volumes:
