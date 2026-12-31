@@ -8,82 +8,137 @@
     :root {
       color-scheme: dark;
       font-family: system-ui, sans-serif;
-      background: #101520;
-      color: #eef4ff;
+      background: #101113;
+      color: #f7f5ee;
+      --surface: #191b1e;
+      --line: #323439;
+      --muted: #b7babf;
+      --accent: #f4cf77;
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
     body { margin: 0; }
-    main { max-width: 67rem; margin: auto; padding: clamp(1.5rem, 5vw, 4rem) 1rem; }
-    header { padding-bottom: 1.5rem; border-bottom: 1px solid #35445c; }
-    .heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
-    .logs-link { padding: .6rem .85rem; }
-    h1 { font-size: clamp(2rem, 6vw, 3.5rem); margin: 0; }
-    h2 { font-size: 1.25rem; margin: 0 0 .85rem; }
-    #version { color: #bbcae0; margin: .55rem 0 0; overflow-wrap: anywhere; }
-    .group { margin-top: 1.75rem; }
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-      gap: .75rem;
+    main { max-width: 77rem; margin: auto; padding: 1.5rem clamp(1rem, 4vw, 3.5rem) 3rem; }
+    header, .section-heading, .header-links { display: flex; align-items: center; flex-wrap: wrap; }
+    header { justify-content: space-between; gap: .75rem 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+    .header-links { gap: .45rem; }
+    .header-links a {
+      color: inherit;
+      text-decoration: none;
+      padding: .5rem .75rem;
+      border: 1px solid var(--line);
+      border-radius: .55rem;
+      font-size: .875rem;
     }
+    .header-links a:hover { border-color: var(--accent); }
+    h1 { margin: 0; font-size: clamp(1.35rem, 3vw, 1.85rem); letter-spacing: -.035em; }
+    h2 { margin: 0 0 .75rem; font-size: 1.125rem; letter-spacing: -.015em; }
+    #version { color: var(--muted); font-size: .78rem; margin: .25rem 0 0; overflow-wrap: anywhere; }
+    #media-space { color: var(--accent); font-size: .85rem; margin: .45rem 0 0; font-variant-numeric: tabular-nums; }
+    .group { margin-top: 1.5rem; }
+    .cards { display: grid; gap: .65rem; }
+    .primary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .secondary .cards { grid-template-columns: repeat(5, minmax(0, 1fr)); }
     .card {
       display: grid;
       align-content: start;
-      gap: .3rem;
-      padding: 1rem;
-      background: #192335;
-      border: 1px solid #35445c;
+      gap: .25rem;
+      min-width: 0;
+      padding: .9rem 1rem;
+      background: var(--surface);
+      border: 1px solid var(--line);
       border-radius: .85rem;
       color: inherit;
       text-decoration: none;
+      overflow-wrap: anywhere;
     }
-    .primary .card { background: #1d3044; padding: 1.25rem; }
-    .primary strong { font-size: 1.35rem; }
-    @media (max-width: 29rem) {
-      .secondary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
-      .secondary .card { padding: .7rem; font-size: .9rem; }
-      .secondary .card > span:not(.health) { font-size: .85rem; }
+    a.card { position: relative; }
+    a.card::after { content: '↗' / ''; position: absolute; top: .85rem; right: 1rem; color: var(--muted); }
+    a.card:hover { border-color: var(--accent); }
+    a.card:hover::after { color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .card > span, output { color: var(--muted); }
+    .primary .card {
+      isolation: isolate;
+      overflow: hidden;
+      min-height: 10.25rem;
+      align-content: end;
+      padding: 1.05rem 1.2rem;
+      background: linear-gradient(90deg, #211e20 12%, transparent 100%), #322529;
     }
-    .card:hover { border-color: #80d8ea; }
-    :focus-visible { outline: 2px solid #80d8ea; outline-offset: 3px; }
-    .card span, output { color: #bbcae0; }
-    .health { display: flex; align-items: center; gap: .45rem; margin-top: .35rem; font-size: .82rem; }
-    .health::before { content: ''; width: .55rem; height: .55rem; border-radius: 50%; background: #8d99ad; }
-    .health[data-state="online"]::before { background: #4ade80; }
-    .health[data-state="offline"]::before { background: #fb7185; }
-    #activity .card { overflow-wrap: anywhere; min-width: 0; }
-    #activity .card:hover { border-color: #35445c; }
-    #activity h3, #activity p { margin: 0; }
-    #activity ul { margin: .35rem 0 0; padding-inline-start: 1.15rem; }
-    #activity li + li { margin-top: .55rem; }
-    #activity progress { display: block; width: 100%; margin-top: .2rem; accent-color: #80d8ea; }
+    .primary .card[data-service="seerr"] {
+      background: linear-gradient(90deg, #1d2222 12%, transparent 100%), #223a34;
+    }
+    .primary .card::before {
+      content: '';
+      position: absolute;
+      inset: -85% -25% -35% 38%;
+      z-index: -1;
+      background: repeating-radial-gradient(ellipse at 68% 48%, transparent 0 14px, #f8c37d28 15px 16px, transparent 17px 26px);
+      transform: rotate(-24deg);
+      mask-image: linear-gradient(90deg, transparent, #000 45%);
+      pointer-events: none;
+    }
+    .primary .card[data-service="seerr"]::before {
+      background: repeating-radial-gradient(ellipse at 68% 48%, transparent 0 14px, #83deba28 15px 16px, transparent 17px 26px);
+    }
+    .primary strong { font-size: clamp(1.65rem, 4vw, 2.45rem); letter-spacing: -.045em; line-height: 1.12; }
+    .primary .card > span { color: #e4e0dc; }
+    .secondary strong { padding-right: .9rem; }
+    .secondary .card > span { font-size: .85rem; }
+    .health { display: flex; align-items: center; gap: .4rem; margin-top: .35rem; font-size: .78rem; }
+    .health::before { content: ''; flex: 0 0 .46rem; height: .46rem; border-radius: 50%; background: #a4a7ad; }
+    .health[data-state="online"]::before { background: #78dca9; }
+    .health[data-state="offline"]::before { background: #ff909e; }
+    .section-heading { align-items: baseline; justify-content: space-between; gap: .25rem 1rem; margin-bottom: .75rem; }
+    .section-heading h2 { margin: 0; }
+    #activity-status { margin: 0; color: var(--muted); font-size: .8rem; }
+    #activity .cards { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    #activity .card { grid-column: span 2; }
+    #activity .recent { grid-column: 1 / -1; }
+    #activity h3, #activity p { margin: 0; font-size: .9rem; }
+    #activity .card > div { color: var(--muted); font-size: .9rem; }
+    #activity ul { margin: .35rem 0 0; padding-inline-start: 1rem; }
+    #activity li + li { margin-top: .5rem; }
+    #activity progress { display: block; width: 100%; margin-top: .25rem; accent-color: var(--accent); }
     #activity [data-warning] { color: #ffb8a7; }
-    #activity .cards { margin-bottom: .75rem; }
-    #updater { padding: clamp(1rem, 3vw, 1.5rem); background: #192335; border: 1px solid #35445c; border-radius: .85rem; }
+    #updater { padding: clamp(1rem, 3vw, 1.5rem); background: var(--surface); border: 1px solid var(--line); border-radius: .85rem; }
     form, .actions { display: flex; flex-wrap: wrap; align-items: end; gap: .65rem; }
     form { align-items: stretch; flex-direction: column; }
-    fieldset { margin: 0; padding: .8rem 0 0; border: 0; border-top: 1px solid #35445c; min-inline-size: 0; }
+    fieldset { margin: 0; padding: .65rem 0 0; border: 0; border-top: 1px solid var(--line); min-inline-size: 0; }
     #restore-actions { margin-top: .75rem; }
     legend { padding: 0 .55rem 0 0; }
     label { display: grid; gap: .35rem; width: min(100%, 20rem); }
-    input, select, button { font: inherit; padding: .65rem .85rem; border: 1px solid #52617a; border-radius: .55rem; max-width: 100%; }
-    input, select, button { background: #24334b; color: inherit; }
+    input, select, button { font: inherit; padding: .65rem .85rem; border: 1px solid #52545b; border-radius: .55rem; max-width: 100%; background: #232529; color: inherit; }
     button { cursor: pointer; }
-    button[value="update"] { background: #80d8ea; color: #101520; border-color: transparent; }
-    button[value="restore"] { border-color: #fb7185; }
+    button[value="update"] { background: var(--accent); color: #211a10; border-color: transparent; }
+    button[value="restore"] { border-color: #ff909e; }
     button:disabled { opacity: .65; cursor: default; }
     output { display: block; margin-top: .75rem; overflow-wrap: anywhere; }
+    @media (max-width: 56rem) {
+      .secondary .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (max-width: 36rem) {
+      .primary .cards { grid-template-columns: 1fr; }
+      .primary .card { min-height: 7.25rem; }
+      .secondary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #activity .cards { grid-template-columns: 1fr; }
+      #activity .card { grid-column: auto; }
+    }
   </style>
 </head>
 <body>
   <main>
     <header>
-      <div class="heading">
+      <div>
         <h1>Медиасервер</h1>
-        <a class="card logs-link" data-port="${GRAFANA_PORT}">Логи</a>
+        <p id="version">Проверяем версию…</p>
+        <p id="media-space">Медиатека · проверяем свободное место…</p>
       </div>
-      <p id="version">Проверяем версию…</p>
+      <nav class="header-links" aria-label="Разделы панели">
+        <a href="#activity">Активность</a>
+        <a class="logs-link" data-port="${GRAFANA_PORT}">Логи ↗</a>
+      </nav>
     </header>
     <nav aria-label="Сервисы">
       <section class="group primary" aria-labelledby="watch-title">
@@ -105,18 +160,15 @@
       </section>
     </nav>
     <section class="group" id="activity" aria-labelledby="activity-title">
-      <h2 id="activity-title">Загрузки и импорт</h2>
-      <p id="activity-status" role="status">Получаем данные…</p>
-      <div id="activity-details" hidden>
-        <div class="cards">
-          <div class="card"><h3>Очередь Radarr</h3><div id="radarr-queue"></div></div>
-          <div class="card"><h3>Очередь Sonarr</h3><div id="sonarr-queue"></div></div>
-        </div>
-        <div class="cards">
-          <div class="card"><h3>Загрузки qBittorrent</h3><div id="torrent-jobs"></div></div>
-          <div class="card"><h3>Место в медиатеке</h3><div id="media-space"></div></div>
-          <div class="card"><h3>Последние импорты</h3><div id="media-imports"></div></div>
-        </div>
+      <div class="section-heading">
+        <h2 id="activity-title">Загрузки и медиатека</h2>
+        <p id="activity-status" role="status">Получаем данные…</p>
+      </div>
+      <div id="activity-details" class="cards" hidden>
+        <div class="card"><h3>Очередь Radarr</h3><div id="radarr-queue"></div></div>
+        <div class="card"><h3>Очередь Sonarr</h3><div id="sonarr-queue"></div></div>
+        <div class="card"><h3>Загрузки qBittorrent</h3><div id="torrent-jobs"></div></div>
+        <div class="card recent"><h3>Недавно добавлено</h3><div id="media-imports"></div></div>
       </div>
     </section>
     <section class="group" id="updater" aria-labelledby="maintenance-title" hidden>
@@ -220,16 +272,13 @@
       }
 
       function disk(sources) {
-        const parent = byId('media-space');
-        parent.replaceChildren();
-        const folders = { movies: 'Фильмы', tvshows: 'Сериалы', anime: 'Аниме' };
-        const gib = bytes => numbers.format(bytes / 1073741824);
-        list(parent, Object.entries(sources), (row, [name, source]) => {
-          paragraph(row, folders[name]);
-          paragraph(row, source.status === 'online'
-            ? gib(source.data.freeBytes) + ' из ' + gib(source.data.totalBytes) + ' ГиБ свободно'
-            : 'Данные о разделе недоступны');
-        });
+        const storage = ['movies', 'tvshows', 'anime']
+          .map(folder => sources?.[folder])
+          .find(source => source?.status === 'online' && source.data);
+        const gb = bytes => numbers.format(bytes / 1_000_000_000);
+        byId('media-space').textContent = storage
+          ? 'Медиатека · ' + gb(storage.data.freeBytes) + ' из ' + gb(storage.data.totalBytes) + ' GB свободно'
+          : 'Медиатека · данные о диске недоступны';
       }
 
       function imports(data) {
@@ -240,7 +289,7 @@
         if (data.jellyfin === 'unconfigured') paragraph(parent, 'Нет учётных данных Jellyfin на сервере');
         if (data.jellyfin === 'unavailable') paragraph(parent, 'Проверка Jellyfin недоступна');
         if (!data.imports.length && [data.radarr, data.sonarr].every(arr => arr.historyStatus === 'online'))
-          paragraph(parent, 'В истории нет импортов');
+          paragraph(parent, 'Пока ничего не добавлено');
         if (data.imports.length) list(parent, data.imports, (row, item) => {
           paragraph(row, item.title);
           paragraph(row, item.service + ' · ' + new Date(item.date).toLocaleString('ru') +
@@ -261,6 +310,7 @@
           status.textContent = 'Проверено в ' + new Date(data.checkedAt).toLocaleTimeString('ru');
           details.hidden = false;
         } catch {
+          disk();
           details.hidden = true;
           status.textContent = 'Данные мониторинга недоступны';
         } finally {
