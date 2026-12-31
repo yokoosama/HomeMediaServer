@@ -13,6 +13,8 @@ const string timezone = "${TZ:-Europe/Ljubljana}";
 
 Add("dashboard", "nginx:stable-alpine", service =>
 {
+    if (Environment.GetEnvironmentVariable("HMS_RELEASE_DASHBOARD_REVISION") is { } revision)
+        service.Labels["io.github.yokoosama.homemediaserver.dashboard-revision"] = revision;
     service.Environment["NGINX_ENVSUBST_OUTPUT_DIR"] = "/usr/share/nginx/html";
     foreach (var (name, port) in new (string, int)[]
     {
@@ -338,11 +340,12 @@ void Add(string name, string image, Action<Service> configure)
 
 void AddBuilt(string name, string project, Action<Service> configure)
 {
+    var image = Environment.GetEnvironmentVariable($"HMS_RELEASE_{project.ToUpperInvariant()}_IMAGE");
     builder.AddDockerfile(name, "../" + project)
         .PublishAsDockerComposeService((_, service) =>
         {
-            service.Image = null;
-            service.Build = new Build { Context = "./src/" + project };
+            service.Image = image;
+            service.Build = image is null ? new Build { Context = "./src/" + project } : null;
             service.Networks.Clear();
             service.Restart = "unless-stopped";
             configure(service);

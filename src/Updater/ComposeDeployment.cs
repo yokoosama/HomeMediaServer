@@ -16,6 +16,13 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         {
             throw new InvalidOperationException("The release has no core services.");
         }
+        if (services.All(service => service.Value?["build"] is null))
+        {
+            await model.Docker.RequireComposeAsync("Could not start the release images.",
+                "up", "-d", "--wait", "--wait-timeout", "180", "--pull", "missing", "--no-build");
+            return;
+        }
+
         await model.Docker.RequireComposeAsync("Could not build the release services.",
             "--profile", "setup", "build", "updater", "setup");
         await model.Docker.RequireComposeAsync("Could not start the new release.",

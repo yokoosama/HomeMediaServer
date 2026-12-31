@@ -23,16 +23,11 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v4
-      - name: Download verified Compose
-        uses: actions/download-artifact@v4
-        with:
-          name: docker-compose
-          path: ${{ runner.temp }}/verified-compose
-      - name: Package and publish release
+      - name: Validate release version
         env:
-          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
@@ -45,13 +40,78 @@ jobs:
             echo "Tag $VERSION already exists." >&2
             exit 1
           fi
-
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and publish multi-platform images
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for project in Server Setup Updater; do
+            metadata="$RUNNER_TEMP/${project}.json"
+            docker buildx build --push --platform linux/amd64,linux/arm64 \
+              --tag "$repository:${project,,}-$VERSION" \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+              --metadata-file "$metadata" "src/$project"
+            digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
+            echo "HMS_RELEASE_${project^^}_IMAGE=$repository@$digest" >> "$GITHUB_ENV"
+          done
+      - name: Verify the release images are public and multi-platform
+        run: |
+          set -euo pipefail
+          docker logout ghcr.io
+          for image in "$HMS_RELEASE_SERVER_IMAGE" "$HMS_RELEASE_SETUP_IMAGE" "$HMS_RELEASE_UPDATER_IMAGE"; do
+            if ! manifest=$(docker buildx imagetools inspect --raw "$image"); then
+              echo "::error::Make the GHCR package public before publishing the release ZIP."
+              exit 1
+            fi
+            jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] |
+              (index("amd64") != null and index("arm64") != null)' <<< "$manifest" >/dev/null
+          done
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Generate Compose with published image digests
+        run: |
+          set -euo pipefail
+          HMS_RELEASE_DASHBOARD_REVISION=$(git rev-parse HEAD:src/Dashboard)
+          export HMS_RELEASE_DASHBOARD_REVISION
+          dotnet tool restore
+          dotnet aspire publish --output-path ./aspire-output --non-interactive --nologo
+          cp ./aspire-output/docker-compose.yaml ./docker-compose.yml
+      - name: Smoke-test published images
+        run: |
+          docker run --rm --network none "$HMS_RELEASE_SETUP_IMAGE" --help
+          bash tests/test_updater_startup.sh "$HMS_RELEASE_UPDATER_IMAGE" "$HMS_RELEASE_SERVER_IMAGE"
+      - name: Package and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
           package=$(mktemp -d)
-          git archive "$GITHUB_SHA" -- .env.example .gitignore LICENSE README.md \
-            config src | tar -x -C "$package"
-          # Older release workers require these paths when validating the ZIP.
-          cp -R "$package/src/Dashboard" "$package/dashboard"
-          cp "$RUNNER_TEMP/verified-compose/docker-compose.yml" "$package/docker-compose.yml"
+          git archive "$GITHUB_SHA" -- .env.example LICENSE README.md config \
+            src/Dashboard src/Monitoring src/Updater/refresh-worker.sh | tar -x -C "$package"
+          cp ./docker-compose.yml "$package/docker-compose.yml"
+          dashboard_revision=$(git rev-parse HEAD:src/Dashboard)
+          (
+            cd "$package"
+            docker compose --env-file .env.example --profile '*' config --format json |
+              jq -e --arg server "$HMS_RELEASE_SERVER_IMAGE" --arg setup "$HMS_RELEASE_SETUP_IMAGE" \
+                --arg worker "$HMS_RELEASE_UPDATER_IMAGE" --arg dashboard "$dashboard_revision" '
+                ([.services[] | has("build")] | any | not) and
+                (.services.updater.image == $server) and
+                (.services.setup.image == $setup) and
+                (.services["release-worker"].image == $worker) and
+                (.services.dashboard.labels["io.github.yokoosama.homemediaserver.dashboard-revision"] == $dashboard)
+              ' >/dev/null
+          )
           jq -n --arg tag "$VERSION" --arg commit "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
             '{tag: $tag, commit: $commit, repository: $repository}' > "$package/release-version.json"
           mkdir -p "$package/media/"{movies,anime,tvshows,torrents} "$package/.media-server-update/public"
