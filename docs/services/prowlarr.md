@@ -11,13 +11,21 @@ Prowlarr управляет индексаторами и передаёт их 
 
 Настройки хранятся в томе `prowlarr-config` под `/config`. Если задан `QBITTORRENT_PASSWORD`, setup добавляет приложения Radarr и Sonarr с внутренними адресами, ключами API и режимом `fullSync`. Индексатор появится в приложении, если поддерживает его категории.
 
-[Setup](setup.md) добавляет публичные индексаторы **NoNaMe Club** (`nnmclub.to`) и **Nyaa.si** (`nyaa.si`). Для RuTracker заполни `RUTRACKER_USERNAME` и `RUTRACKER_PASSWORD`. Setup использует эту учётную запись в двух индексаторах RuTracker и привязывает их к отдельным прокси.
+[Setup](setup.md) добавляет публичные индексаторы автоматически. Для остальных заполни обе переменные из таблицы в `.env`. FlareSolverr и Byparr используют одну учётную запись RuTracker. Для Anime by Belka нужен cookie и User-Agent сессии, в которой получен cookie.
 
-| Индексатор | Приоритет при создании | Тег прокси |
-| --- | ---: | --- |
-| RuTracker.org через Byparr | 25 | `rutracker-byparr` |
-| RuTracker.org через FlareSolverr | 35 | `rutracker-flaresolverr` |
-| NoNaMe Club | 40 | |
-| Nyaa.si | 45 | |
+| Индексатор | Приоритет при создании | Данные для настройки | Тег прокси |
+| --- | ---: | --- | --- |
+| RuTracker.org через Byparr | 25 | `RUTRACKER_USERNAME`, `RUTRACKER_PASSWORD` | `rutracker-byparr` |
+| RuTracker.org через FlareSolverr | 35 | `RUTRACKER_USERNAME`, `RUTRACKER_PASSWORD` | `rutracker-flaresolverr` |
+| NoNaMe Club | 40 | Публичный | |
+| DXP | 41 | `DXP_USERNAME`, `DXP_PASSWORD` | |
+| RuTor | 41 | Публичный | |
+| AnimeLayer | 42 | `ANIMELAYER_USERNAME`, `ANIMELAYER_PASSWORD` | |
+| NewStudio | 42 | Публичный | |
+| Anime by Belka | 43 | `ANIMEBYBELKA_COOKIE`, `ANIMEBYBELKA_USER_AGENT` | |
+| MegaPeer | 43 | Публичный | |
+| Kinozal | 44 | `KINOZAL_USERNAME`, `KINOZAL_PASSWORD` | |
+| Nyaa.si | 45 | Публичный | |
+| AniDub | 46 | `ANIDUB_USERNAME`, `ANIDUB_PASSWORD` | |
 
 Prowlarr использует приоритет при выборе между равноценными результатами. Поиск может обращаться к нескольким включённым индексаторам одновременно. Если Prowlarr отклоняет индексатор при настройке, setup пишет причину и переходит к следующему. Для диагностики открой **System → Events**.
