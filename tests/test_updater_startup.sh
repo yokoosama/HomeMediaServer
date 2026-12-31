@@ -25,7 +25,7 @@ UPDATER_PASSWORD='' docker compose --project-directory "$install" --file "$insta
   --env-file /dev/null config --format json |
   jq --arg worker "$1" --arg server "$2" '
     {services: {
-      updater: (.services.updater | del(.build) | .image = $server | .ports = [{target: 8090, host_ip: "127.0.0.1"}]),
+      updater: (.services.updater | del(.build, .networks) | .image = $server | .ports = [{target: 8090, host_ip: "127.0.0.1"}]),
       "release-worker": (.services["release-worker"] | del(.build) | .image = $worker)
     }} |
     # Give the fixture its own volumes even when the real stack names them explicitly.
