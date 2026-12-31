@@ -7,6 +7,21 @@ using System.Text.RegularExpressions;
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls("http://0.0.0.0:8090");
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 4096);
+builder.Services.AddHttpClient("media-activity", client => client.Timeout = TimeSpan.FromSeconds(4))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+    {
+        AllowAutoRedirect = false,
+        UseProxy = false
+    });
+builder.Services.AddSingleton(services => new MediaActivity(
+    services.GetRequiredService<IHttpClientFactory>().CreateClient("media-activity"),
+    "/media-config", "/media-library",
+    builder.Configuration["QBITTORRENT_USER"] ?? "admin",
+    builder.Configuration["QBITTORRENT_PASSWORD"] ?? "",
+    new JellyfinDashboard(services.GetRequiredService<IHttpClientFactory>().CreateClient("media-activity"),
+        builder.Configuration["JELLYFIN_ADMIN_USER"] ?? "admin",
+        builder.Configuration["JELLYFIN_ADMIN_PASSWORD"] ?? "")));
+builder.Services.AddHostedService(services => services.GetRequiredService<MediaActivity>());
 var app = builder.Build();
 app.Use(async (context, next) =>
 {
@@ -17,6 +32,8 @@ var queue = Environment.GetEnvironmentVariable("MEDIA_QUEUE") ?? "/queue";
 var password = QueueProtocol.LoadPassword(queue, Environment.GetEnvironmentVariable("UPDATER_PASSWORD"));
 var requestFile = Path.Combine(queue, "request");
 
+app.MapGet("/api/media-activity", (MediaActivity activity) =>
+    activity.Snapshot is { } snapshot ? Results.Json(snapshot) : Results.StatusCode(503));
 app.MapGet("/api/update", () => Results.Json(Status()));
 app.MapPost("/api/update", async (HttpRequest request) =>
 {
