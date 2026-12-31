@@ -62,7 +62,7 @@ while :; do
         revision=$(version_key)
         if test "$revision" != "$(cat "$queue/worker-image-release" 2>/dev/null || true)"; then
             if ! refresh "$revision"; then
-                echo "Could not refresh release-worker; retrying in 30 seconds." >&2
+                printf '%s\n' '{"operation":"worker.refresh","status":"retrying","loglevel":"warning","message":"Could not refresh release-worker; retrying in 30 seconds."}' >&2
                 sleep 30
                 continue
             fi

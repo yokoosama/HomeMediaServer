@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -63,6 +64,17 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                     continue;
                 }
 
+                var operation = request switch
+                {
+                    "update" => "release.update",
+                    "export" => "jellyfin.export",
+                    "backup" => "jellyfin.backup",
+                    _ when request.StartsWith('{') => "jellyfin.restore",
+                    _ => "request.process"
+                };
+                var operationId = Guid.NewGuid().ToString("N");
+                var started = Stopwatch.GetTimestamp();
+                Log(operation, "started", "info", "Выполняется запрос.", operationId);
                 try
                 {
                     await WriteStateAsync("running", "Выполняется запрос.");
@@ -70,7 +82,7 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     if (request == "update")
                     {
-                        var applied = await ApplyLatestAsync(new ReleaseClient(http), deployment.ActivateAsync);
+                        var applied = await ApplyLatestAsync(new ReleaseClient(http), deployment.ActivateAsync, operationId);
                         message = applied is null ? "Нового стабильного релиза нет." : $"Развёрнут релиз {applied}.";
                     }
                     else
@@ -78,12 +90,14 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                         message = await RunMaintenanceAsync(request, deployment);
                     }
                     state = "succeeded";
+                    Log(operation, state, "info", message, operationId, durationMs: Stopwatch.GetElapsedTime(started).TotalMilliseconds);
                 }
                 catch (Exception error) when (!token.IsCancellationRequested)
                 {
-                    Console.Error.WriteLine(error);
                     state = "failed";
                     message = "Не удалось выполнить запрос. Подробности в логах контейнера release-worker.";
+                    Log(operation, state, "error", message, operationId,
+                        durationMs: Stopwatch.GetElapsedTime(started).TotalMilliseconds, error: error);
                 }
                 finally
                 {
@@ -97,7 +111,7 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
         }
     }
 
-    internal async Task<string?> ApplyLatestAsync(ReleaseClient client, Func<string, CancellationToken, Task> activate)
+    internal async Task<string?> ApplyLatestAsync(ReleaseClient client, Func<string, CancellationToken, Task> activate, string? operationId = null)
     {
         var transaction = new ReleaseTransaction(root);
         transaction.Recover();
@@ -112,7 +126,9 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
         transaction.Begin();
         try
         {
-            await WriteStateAsync("running", $"Скачивается релиз {asset.Tag}.");
+            var downloadMessage = $"Скачивается релиз {asset.Tag}.";
+            Log("release.download", "started", "info", downloadMessage, operationId, asset.Tag);
+            await WriteStateAsync("running", downloadMessage);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromMinutes(10));
             await client.DownloadAsync(asset, transaction.DownloadPath, timeout.Token);
@@ -123,14 +139,21 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                 throw new InvalidOperationException("The archive metadata does not match the selected release.");
             }
 
-            await WriteStateAsync("running", $"Развёртывается релиз {asset.Tag}.");
+            var deployMessage = $"Развёртывается релиз {asset.Tag}.";
+            Log("release.deploy", "started", "info", deployMessage, operationId, asset.Tag);
+            await WriteStateAsync("running", deployMessage);
             await transaction.ApplyAsync(files);
             await activate(root, token);
             transaction.Commit();
         }
         catch
         {
+            var needsRollback = transaction.IsPending;
             transaction.Recover();
+            if (needsRollback)
+            {
+                Log("release.rollback", "succeeded", "warning", "Файлы установки восстановлены.", operationId, asset.Tag);
+            }
             throw;
         }
 
@@ -175,6 +198,23 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
             }
         }
         return null;
+    }
+
+    private static void Log(string operation, string status, string level, string message, string? operationId,
+        string? release = null, double? durationMs = null, Exception? error = null)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            timestamp = DateTimeOffset.UtcNow,
+            operation,
+            status,
+            loglevel = level,
+            message,
+            operation_id = operationId,
+            release,
+            duration_ms = durationMs,
+            exception = error?.ToString()
+        }));
     }
 
     private Task WriteStateAsync(string state, string message)

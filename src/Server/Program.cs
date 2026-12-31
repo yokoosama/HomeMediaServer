@@ -5,6 +5,12 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Logging.AddJsonConsole(options =>
+{
+    options.TimestampFormat = "O";
+    options.UseUtcTimestamp = true;
+});
+builder.Logging.AddFilter("System.Net.Http.HttpClient.media-activity", LogLevel.Warning);
 builder.WebHost.UseUrls("http://0.0.0.0:8090");
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 4096);
 builder.Services.AddHttpClient("media-activity", client => client.Timeout = TimeSpan.FromSeconds(4))

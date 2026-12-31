@@ -248,7 +248,11 @@ compose.ConfigureComposeFile(file =>
                     "includeAll": true,
                     "allValue": ".+",
                     "current": { "text": "All", "value": "$$__all" }
-                  }
+                  },
+                  { "name": "operation", "label": "Операция", "type": "textbox", "query": "", "current": { "text": "", "value": "" }, "skipUrlSync": true },
+                  { "name": "status", "label": "Статус", "type": "textbox", "query": "", "current": { "text": "", "value": "" }, "skipUrlSync": true },
+                  { "name": "level", "label": "Уровень", "type": "textbox", "query": "", "current": { "text": "", "value": "" }, "skipUrlSync": true },
+                  { "name": "search", "label": "Текст", "type": "textbox", "query": "", "current": { "text": "", "value": "" }, "skipUrlSync": true }
                 ]
               },
               "panels": [
@@ -260,21 +264,28 @@ compose.ConfigureComposeFile(file =>
                   "gridPos": { "x": 0, "y": 0, "w": 24, "h": 24 },
                   "options": {
                     "showTime": true,
-                    "showLabels": true,
+                    "showLabels": false,
+                    "displayedFields": ["service_name", "operation", "status", "level", "___LOG_LINE_BODY___"],
                     "wrapLogMessage": true,
+                    "prettifyLogMessage": true,
+                    "syntaxHighlighting": true,
+                    "enableLogDetails": true,
+                    "detailsMode": "sidebar",
+                    "showControls": true,
+                    "enableInfiniteScrolling": true,
                     "sortOrder": "Descending"
                   },
                   "targets": [
                     {
                       "refId": "A",
                       "queryType": "range",
-                      "expr": "{service_name=~\"$${service}\"}"
+                      "expr": "__SERVICE_LOG_QUERY__"
                     }
                   ]
                 }
               ]
             }
-            """ + "\n" });
+            """.Replace("\"__SERVICE_LOG_QUERY__\"", System.Text.Json.JsonSerializer.Serialize(ServiceLogQuery.Expression)) + "\n" });
     foreach (var volume in file.Services.Values.SelectMany(service => service.Volumes)
                  .Where(volume => volume.Type == "volume").Select(volume => volume.Source!).Distinct())
     {

@@ -13,33 +13,34 @@ using var log = SetupLog.Open("/setup-logs");
 var command = args.FirstOrDefault();
 var operation = command switch
 {
-    null => "configure services",
+    null => "configure-services",
     "setup-jellyfin-enhanced" or "configure-jellyfin-enhanced" or "export-jellyfin" or
         "backup-jellyfin" or "restore-jellyfin" or "--help" => command,
-    _ => "unknown command"
+    _ => "unknown-command"
 };
 var output = Console.Out;
 var errors = Console.Error;
 if (log is not null)
 {
-    Console.SetError(log.Mirror(errors));
+    Console.SetError(log.Mirror(errors, "error", operation));
     // Export and backup callers consume stdout as JSON or as an archive name.
     if (command is not ("export-jellyfin" or "backup-jellyfin"))
     {
-        Console.SetOut(log.Mirror(output));
+        Console.SetOut(log.Mirror(output, "info", operation));
     }
 }
 
 try
 {
-    log?.Write($"Starting setup: {operation}");
+    log?.Write($"Starting setup: {operation}", "info", operation, "started");
     var result = Run();
-    log?.Write($"Setup finished: {operation}, exit code {result}");
+    var status = result switch { 0 => "succeeded", 10 => "restart-required", _ => "failed" };
+    log?.Write($"Setup finished: {operation}, exit code {result}", result is 0 or 10 ? "info" : "error", operation, status);
     return result;
 }
 catch (Exception error)
 {
-    log?.Write(error.ToString());
+    log?.Write(error.ToString(), "error", operation, "failed");
     throw;
 }
 finally
