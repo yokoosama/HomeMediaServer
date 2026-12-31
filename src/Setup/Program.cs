@@ -133,18 +133,27 @@ void Configure()
         server => seerr.Configure(apps, server));
     if (trackerUser.Length != 0 && trackerPassword.Length != 0)
     {
-        try
-        {
-            prowlarr ??= Open("prowlarr", 9696, "v1");
-            prowlarr.ConfigureRuTracker(trackerUser, trackerPassword);
-        }
-        catch (Exception error) when (SetupWorkflow.ExpectedFailure(error))
-        {
-            Console.WriteLine($"RuTracker setup skipped: {error.Message}");
-        }
+        ConfigureIndexer("RuTracker (Byparr)", arr => arr.ConfigureRuTracker(trackerUser, trackerPassword));
+        ConfigureIndexer("RuTracker (FlareSolverr)", arr => arr.ConfigureRuTracker(trackerUser, trackerPassword, fallback: true));
     }
     else if (trackerUser.Length != 0 || trackerPassword.Length != 0)
         Console.WriteLine("RuTracker setup skipped: set both RUTRACKER_USERNAME and RUTRACKER_PASSWORD in .env.");
+
+    ConfigureIndexer("NNM-Club", arr => arr.AddPublicIndexer("noname-club", 40));
+    ConfigureIndexer("Nyaa.si", arr => arr.AddPublicIndexer("nyaasi", 45));
+
+    void ConfigureIndexer(string name, Action<Arr> configure)
+    {
+        try
+        {
+            prowlarr ??= Open("prowlarr", 9696, "v1");
+            configure(prowlarr);
+        }
+        catch (Exception error) when (SetupWorkflow.ExpectedFailure(error))
+        {
+            Console.WriteLine($"{name} setup skipped: {error.Message}");
+        }
+    }
 
     if (arrPassword.Length != 0)
     {

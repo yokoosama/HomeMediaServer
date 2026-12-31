@@ -11,4 +11,13 @@ Prowlarr управляет индексаторами и передаёт их 
 
 Настройки хранятся в томе `prowlarr-config` под `/config`. Если задан `QBITTORRENT_PASSWORD`, setup добавляет приложения Radarr и Sonarr с внутренними адресами, ключами API и режимом `fullSync`. Индексатор появится в приложении, если поддерживает его категории.
 
-С данными RuTracker [setup](setup.md) добавляет или обновляет индексатор и связывает его с прокси **Byparr (RuTracker)** через тег `rutracker-byparr`. Если у индексатора уже есть тег другого прокси, убери его перед повторной настройкой. При ошибке смотри **System → Logs**. Для ручной настройки прокси см. [Byparr](byparr.md) и [FlareSolverr](flaresolverr.md).
+[Setup](setup.md) добавляет публичные индексаторы **NoNaMe Club** (`nnmclub.to`) и **Nyaa.si** (`nyaa.si`). Для RuTracker заполни `RUTRACKER_USERNAME` и `RUTRACKER_PASSWORD`. Setup использует эту учётную запись в двух индексаторах RuTracker и привязывает их к отдельным прокси.
+
+| Индексатор | Приоритет при создании | Тег прокси |
+| --- | ---: | --- |
+| RuTracker.org через Byparr | 25 | `rutracker-byparr` |
+| RuTracker.org через FlareSolverr | 35 | `rutracker-flaresolverr` |
+| NoNaMe Club | 40 | |
+| Nyaa.si | 45 | |
+
+Prowlarr использует приоритет при выборе между равноценными результатами. Поиск может обращаться к нескольким включённым индексаторам одновременно. Если Prowlarr отклоняет индексатор при настройке, setup пишет причину и переходит к следующему. Для диагностики открой **System → Events**.
