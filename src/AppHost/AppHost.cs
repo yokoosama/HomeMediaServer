@@ -17,7 +17,7 @@ Add("dashboard", "nginx:stable-alpine", service =>
     foreach (var (name, port) in new (string, int)[]
     {
         ("QBITTORRENT", 5080), ("RADARR", 7878), ("SONARR", 8989),
-        ("PROWLARR", 9696), ("SEERR", 5055), ("JELLYFIN", 8096), ("GRAFANA", 3000)
+        ("PROWLARR", 9696), ("SEERR", 5055), ("JELLYFIN", 8096), ("GRAFANA", 3000), ("BAZARR", 6767)
     })
     {
         service.Environment[name + "_PORT"] = Variable(name + "_PORT", port.ToString());
@@ -104,6 +104,13 @@ AddArr("radarr", "7.0.3", 7878, useMedia: true);
 AddArr("sonarr", "4.0.20", 8989, useMedia: true);
 AddArr("prowlarr", "3.1.0", 9696, useMedia: false);
 
+Add("bazarr", "lscr.io/linuxserver/bazarr:v1.6.3-ls379", service =>
+{
+    LinuxServerEnvironment(service);
+    service.Ports = [Port(Variable("BAZARR_BIND_IP", "127.0.0.1"), "BAZARR_PORT", 6767, 6767)];
+    service.Volumes = [Named("bazarr", "/config"), Bind(media, "/data")];
+});
+
 Add("jellyseerr", "ghcr.io/seerr-team/seerr:v3.5.2", service =>
 {
     service.Init = true;
@@ -134,7 +141,7 @@ AddBuilt("setup", "Setup", service =>
 {
     service.Restart = null;
     service.Profiles = ["setup"];
-    foreach (var dependency in new[] { "qbittorrent", "radarr", "sonarr", "prowlarr", "jellyseerr", "jellyfin" })
+    foreach (var dependency in new[] { "qbittorrent", "radarr", "sonarr", "prowlarr", "jellyseerr", "jellyfin", "bazarr" })
     {
         service.DependsOn[dependency] = new ServiceDependency { Condition = "service_started" };
     }
@@ -177,6 +184,7 @@ AddBuilt("setup", "Setup", service =>
         new Volume { Name = "/setup-logs", Type = "volume", Source = "setup-logs", Target = "/setup-logs" },
         Named("radarr", "/configs/radarr", readOnly: true),
         Named("sonarr", "/configs/sonarr", readOnly: true),
+        Named("bazarr", "/configs/bazarr", readOnly: true),
         Named("prowlarr", "/configs/prowlarr", readOnly: true),
         Named("jellyseerr", "/configs/seerr", readOnly: true)
     ];

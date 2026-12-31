@@ -27,6 +27,39 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     }
 
     [Fact]
+    public async Task BazarrStartsByDefaultAndSharesTheArrMediaPath()
+    {
+        var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: false);
+        var services = model["services"]!;
+        var bazarr = Assert.IsType<JsonObject>(services["bazarr"]);
+        Assert.Null(bazarr["profiles"]);
+        var mounts = bazarr["volumes"]!.AsArray();
+        var library = Assert.Single(mounts, mount => mount!["target"]!.GetValue<string>() == "/data")!;
+        foreach (var name in new[] { "radarr", "sonarr" })
+        {
+            var arrLibrary = Assert.Single(services[name]!["volumes"]!.AsArray(),
+                mount => mount!["target"]!.GetValue<string>() == "/data");
+            Assert.True(JsonNode.DeepEquals(arrLibrary, library));
+        }
+        Assert.Contains(mounts, mount => mount!["target"]!.GetValue<string>() == "/config" &&
+            mount["source"]!.GetValue<string>() == "bazarr-config");
+        Assert.Equal("media-stack_bazarr-config", model["volumes"]!["bazarr-config"]!["name"]!.GetValue<string>());
+
+        var port = Assert.Single(bazarr["ports"]!.AsArray())!;
+        Assert.Equal("127.0.0.1", port["host_ip"]!.GetValue<string>());
+        Assert.Equal("16767", port["published"]!.GetValue<string>());
+        Assert.Equal("16767", services["dashboard"]!["environment"]!["BAZARR_PORT"]!.GetValue<string>());
+
+        var withSetup = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: true);
+        var setup = withSetup["services"]!["setup"]!;
+        Assert.NotNull(setup["depends_on"]!["bazarr"]);
+        var config = Assert.Single(setup["volumes"]!.AsArray(),
+            mount => mount!["target"]!.GetValue<string>() == "/configs/bazarr")!;
+        Assert.Equal("bazarr-config", config["source"]!.GetValue<string>());
+        Assert.True(config["read_only"]!.GetValue<bool>());
+    }
+
+    [Fact]
     public async Task PlainComposeUpIncludesTheUpdaterAndOnlyTheWorkerGetsTheDockerSocket()
     {
         var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);

@@ -8,6 +8,7 @@
 | `jellyseerr` | [Seerr](seerr.md) |
 | `radarr` | [Radarr](radarr.md) |
 | `sonarr` | [Sonarr](sonarr.md) |
+| `bazarr` | [Bazarr и синхронизация субтитров](bazarr.md) |
 | `prowlarr` | [Prowlarr](prowlarr.md) |
 | `qbittorrent` | [qBittorrent](qbittorrent.md) |
 | `flaresolverr` | [FlareSolverr](flaresolverr.md) |

@@ -38,7 +38,8 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
 
         var setup = services["setup"]?["environment"];
         var credentials = new[] { "QBITTORRENT_PASSWORD", "JELLYFIN_ADMIN_PASSWORD", "ARR_ADMIN_PASSWORD", "RUTRACKER_USERNAME", "RUTRACKER_PASSWORD" };
-        if (setup is null || credentials.All(key => string.IsNullOrEmpty(setup[key]?.GetValue<string>())))
+        if (setup is null || (!services.ContainsKey("bazarr") &&
+            credentials.All(key => string.IsNullOrEmpty(setup[key]?.GetValue<string>()))))
         {
             return;
         }
@@ -125,6 +126,12 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
                     {
                         var id = await docker.RequireAsync("Could not locate existing media mounts.",
                             ["compose", "--project-name", project, "--profile", "*", "ps", "--all", "-q", service], capture: true);
+                        if (string.IsNullOrWhiteSpace(id) && service == "bazarr" && target == "/data")
+                        {
+                            // On first deployment, Radarr already mounts the same library at /data.
+                            id = await docker.RequireAsync("Could not locate Radarr's media mount.",
+                                ["compose", "--project-name", project, "ps", "--all", "-q", "radarr"], capture: true);
+                        }
                         existing = id.Trim().Length != 0 ? BindMounts(await InspectContainerAsync(id.Trim())) : [];
                     }
                     volume["source"] = existing.TryGetValue(target, out var mounted)
