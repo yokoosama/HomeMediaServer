@@ -33,7 +33,7 @@ internal static partial class ReleaseArchive
         var hasDashboard = new[] { "src/Dashboard", "dashboard" }.Any(directory =>
             files.Contains(directory + "/index.html.template") && files.Contains(directory + "/default.conf"));
         string[] buildFiles = ["src/Updater/Dockerfile", "src/Setup/Dockerfile", "src/Server/Dockerfile"];
-        var hasRuntimeFiles = files.Contains("src/Monitoring/compose.yml") && files.Contains("src/Updater/refresh-worker.sh") &&
+        var hasRuntimeFiles = files.Contains("src/Updater/refresh-worker.sh") &&
             files.Contains("src/Dashboard/index.html.template") && files.Contains("src/Dashboard/default.conf");
         var hasInstallFiles = buildFiles.Any(files.Contains) ? buildFiles.All(files.Contains) : hasRuntimeFiles;
         if (!hasDashboard || !hasInstallFiles || required.Any(path => !files.Contains(path)))

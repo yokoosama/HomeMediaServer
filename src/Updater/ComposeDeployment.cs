@@ -26,7 +26,7 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         await model.Docker.RequireComposeAsync("Could not build the release services.",
             "--parallel", "1", "--profile", "setup", "build", "updater", "setup");
         await StartServicesAsync(model.Docker, order.Where(service =>
-            service is not ("jellyseerr" or "updater" or "grafana" or "loki" or "alloy")).ToArray(), prebuilt: false, progress);
+            service is not ("jellyseerr" or "updater")).ToArray(), prebuilt: false, progress);
 
         // Bind-mounted individual files may still refer to the old inode after an atomic replacement.
         await model.Docker.RequireComposeAsync("Could not reload the dashboard and request API.",
@@ -35,12 +35,6 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
             (await model.Docker.ComposeAsync("up", "-d", "--no-deps", "jellyseerr")).ExitCode != 0)
         {
             Console.Error.WriteLine("Optional service jellyseerr could not start.");
-        }
-
-        if (services.ContainsKey("grafana") &&
-            (await model.Docker.ComposeAsync("up", "-d", "--force-recreate", "grafana", "loki", "alloy")).ExitCode != 0)
-        {
-            Console.Error.WriteLine("The optional log stack could not start.");
         }
 
         var setup = services["setup"]?["environment"];
@@ -72,7 +66,6 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         string[] preferred =
         [
             "updater", "dashboard", "worker-refresh",
-            "loki", "alloy", "grafana",
             "qbittorrent", "flaresolverr", "prowlarr", "radarr", "sonarr", "bazarr",
             "jellyfin", "jellyseerr", "byparr"
         ];

@@ -84,36 +84,20 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     }
 
     [Fact]
-    public async Task RootComposePublishesGrafanaAlongsideTheDashboard()
+    public async Task PublishedComposeOmitsMonitoringAndRetainsSetupLogs()
     {
         var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: true);
         var services = model["services"]!;
-        Assert.NotNull(services["release-worker"]);
-        Assert.Null(services["loki"]!["ports"]);
-        Assert.Null(services["alloy"]!["ports"]);
-        Assert.Equal("service_started", services["alloy"]!["depends_on"]!["loki"]!["condition"]!.GetValue<string>());
-        var updaterNetworks = services["updater"]!["networks"]!.AsObject();
-        Assert.True(updaterNetworks.ContainsKey("default"));
-        Assert.True(updaterNetworks.ContainsKey("logs"));
-        var grafana = services["grafana"]!;
-        Assert.True(grafana["networks"]!.AsObject().ContainsKey("logs"));
-        Assert.Equal("media-stack_grafana-data", model["volumes"]!["grafana-data"]!["name"]!.GetValue<string>());
-        Assert.Contains(grafana["configs"]!.AsArray(), config =>
-            config?["source"]?.GetValue<string>() == "grafana-service-logs" &&
-            config["target"]?.GetValue<string>() == "/etc/grafana/dashboards/service-logs.json");
-        var grafanaPort = Assert.Single(grafana["ports"]!.AsArray())!;
-        Assert.Equal("192.0.2.10", grafanaPort["host_ip"]!.GetValue<string>());
-        Assert.Equal("13000", grafanaPort["published"]!.GetValue<string>());
-        Assert.Equal("13000", services["dashboard"]!["environment"]!["GRAFANA_PORT"]!.GetValue<string>());
-
-        var defaults = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);
-        var defaultGrafanaPort = Assert.Single(defaults["services"]!["grafana"]!["ports"]!.AsArray())!;
-        Assert.Equal("127.0.0.1", defaultGrafanaPort["host_ip"]!.GetValue<string>());
-        foreach (var service in new[] { "setup", "alloy" })
+        foreach (var service in new[] { "grafana", "loki", "alloy" })
         {
-            Assert.Contains(services[service]!["volumes"]!.AsArray(),
-                mount => mount!["source"]!.GetValue<string>() == "setup-logs");
+            Assert.Null(services[service]);
+            Assert.Null(model["volumes"]![service + "-data"]);
         }
+        Assert.Contains(services["setup"]!["volumes"]!.AsArray(),
+            mount => mount?["source"]?.GetValue<string>() == "setup-logs");
+        Assert.Contains(services["worker-refresh"]!["configs"]!.AsArray(),
+            config => config?["source"]?.GetValue<string>() == "docker-api-socket" &&
+                config["target"]?.GetValue<string>() == "/var/run/docker.sock");
     }
 
     [Fact]
@@ -130,11 +114,6 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
             mount["target"]?.GetValue<string>() == "/hms-vuetorrent.sh" &&
             mount["read_only"]?.GetValue<bool>() == true);
         Assert.Equal("./", Assert.Single(services["worker-refresh"]!["volumes"]!.AsArray())!["source"]!.GetValue<string>());
-        foreach (var service in new[] { "grafana", "loki", "alloy" })
-        {
-            Assert.DoesNotContain(services[service]!["volumes"]!.AsArray(),
-                mount => mount!["type"]!.GetValue<string>() == "bind");
-        }
         Assert.Equal("/var/run/docker.sock", model["configs"]!["docker-api-socket"]!["file"]!.GetValue<string>());
     }
 

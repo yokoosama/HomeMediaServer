@@ -17,7 +17,7 @@ Compose передаёт базовые значения из `.env.example` с 
 | Radarr, Sonarr и Prowlarr | Форма входа при наличии итогового пароля из `ARR_ADMIN_PASSWORD` или `JELLYFIN_ADMIN_PASSWORD`. |
 | [Bazarr](bazarr.md) | Подключение Radarr и Sonarr, профиль ru/en, провайдеры без учётных данных и настройки внешних SRT. |
 
-`config/jellyfin` монтируется в `/desired/jellyfin` только для чтения. Из томов Radarr, Sonarr, Prowlarr, Seerr и Bazarr контейнер читает конфигурацию для работы с API. Журнал записывается в том `setup-logs` и доступен в [Grafana](grafana.md) после удаления контейнера.
+`config/jellyfin` монтируется в `/desired/jellyfin` только для чтения. Из томов Radarr, Sonarr, Prowlarr, Seerr и Bazarr контейнер читает конфигурацию для работы с API. Журнал записывается в том `setup-logs`, даже при удалении одноразового контейнера. При запуске через PowerShell смотри вывод скрипта. После обновления смотри `docker compose logs worker-refresh`.
 
 ## Форматы для телевизора
 

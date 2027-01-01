@@ -19,8 +19,6 @@ try {
     $serviceOrder = @(
         # Management and release updates.
         'updater', 'dashboard', 'release-worker',
-        # Log storage before collection and visualization.
-        'loki', 'alloy', 'grafana',
         # Download client and indexers before the library managers.
         'qbittorrent', 'flaresolverr', 'prowlarr', 'radarr', 'sonarr', 'bazarr',
         # Playback before the request frontend.
