@@ -13,6 +13,24 @@
    docker compose ps
    ```
 
+   На Windows с 8 ГБ ОЗУ можно запускать сервисы по одному из PowerShell. Скрипт сначала поднимает дашборд и его API, затем ждёт запуска каждого следующего сервиса и выдерживает паузу в пять секунд. Для сервисов с healthcheck он ждёт статуса healthy. Byparr запускается последним и может завершить инициализацию в фоне.
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
+   ```
+
+   Порядок запуска в скрипте:
+
+   1. API обновления, дашборд, release-worker и worker-refresh.
+   2. Loki, Alloy и Grafana. Alloy также зависит от Loki в Compose.
+   3. qBittorrent, FlareSolverr, Prowlarr, Radarr, Sonarr и Bazarr. Bazarr использует монтирование Sonarr и ждёт, пока его API ответит на `/ping`.
+   4. Jellyfin и Seerr. Compose запускает Seerr после успешного healthcheck Jellyfin.
+   5. Byparr. Его готовность нужна для поиска через подключённые к нему индексаторы.
+
+   Одноразовый `setup` запускается отдельно на следующем шаге.
+
+   Для обычного запуска `.env.example` ограничивает число одновременных операций Compose до одной. Параметр `COMPOSE_PARALLEL_LIMIT` в `.env` может переопределить это значение.
+
    Релизный Compose загружает готовые образы из публичного GHCR для Linux amd64 и arm64. Установка из Git-клона по-прежнему собирает собственные сервисы локально.
 
 4. Для новой установки с qBittorrent посмотри временный пароль через `docker compose logs --tail 100 qbittorrent` и укажи его в `QBITTORRENT_INITIAL_PASSWORD`. Затем запусти настройку. После успешного запуска удали временный пароль из `.env`.
