@@ -94,16 +94,39 @@
     .health[data-state="offline"]::before { background: #ff909e; }
     .section-heading { align-items: baseline; justify-content: space-between; gap: .25rem 1rem; margin-bottom: .75rem; }
     .section-heading h2 { margin: 0; }
+    #activity { scroll-margin-top: 1rem; }
     #activity-status { margin: 0; color: var(--muted); font-size: .8rem; }
-    #activity .cards { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-    #activity .card { grid-column: span 2; }
-    #activity .recent { grid-column: 1 / -1; }
-    #activity h3, #activity p { margin: 0; font-size: .9rem; }
-    #activity .card > div { color: var(--muted); font-size: .9rem; }
-    #activity ul { margin: .35rem 0 0; padding-inline-start: 1rem; }
-    #activity li + li { margin-top: .5rem; }
-    #activity progress { display: block; width: 100%; margin-top: .25rem; accent-color: var(--accent); }
-    #activity [data-warning] { color: #ffb8a7; }
+    .activity-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: .75rem; align-items: start; }
+    .activity-panel {
+      min-width: 0;
+      padding: 1rem;
+      border: 1px solid var(--line);
+      border-radius: .85rem;
+      background: var(--surface);
+      overflow-wrap: anywhere;
+    }
+    #activity h3, #activity h4, #activity p { margin: 0; }
+    #activity h3 { font-size: 1rem; }
+    #activity h4 { font-size: .82rem; }
+    .activity-body { color: var(--muted); font-size: .85rem; margin-top: .6rem; }
+    .activity-queues {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: .75rem;
+      padding-top: .85rem;
+      margin-top: .85rem;
+      border-top: 1px solid var(--line);
+    }
+    .activity-list { margin: 0; padding: 0; list-style: none; }
+    .activity-list > li + li { border-top: 1px solid var(--line); margin-top: .55rem; padding-top: .55rem; }
+    #activity .activity-item-title { color: #f7f5ee; font-weight: 600; }
+    #activity .activity-item-meta { margin-top: .2rem; font-size: .8rem; }
+    #activity .activity-reasons { margin: .25rem 0 0; padding-inline-start: 1rem; color: #ffb8a7; }
+    #activity progress { display: block; width: 100%; height: .55rem; margin: .4rem 0 .25rem; accent-color: var(--accent); }
+    #activity-message { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .65rem 1rem; }
+    #activity-message p { color: var(--muted); font-size: .85rem; }
+    #activity-message h3 { margin-bottom: .2rem; }
+    #activity-retry { font-size: .82rem; }
     #service-logs { background: var(--surface); border: 1px solid var(--line); border-radius: .85rem; }
     #service-logs > summary { cursor: pointer; font-weight: 650; padding: .8rem 1rem; }
     #service-logs > summary::marker { color: var(--accent); }
@@ -148,8 +171,7 @@
       .primary .cards { grid-template-columns: 1fr; }
       .primary .card { min-height: 7.25rem; }
       .secondary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      #activity .cards { grid-template-columns: 1fr; }
-      #activity .card { grid-column: auto; }
+      .activity-grid { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -201,14 +223,35 @@
     </nav>
     <section class="group" id="activity" aria-labelledby="activity-title">
       <div class="section-heading">
-        <h2 id="activity-title">Загрузки и медиатека</h2>
-        <p id="activity-status" role="status">Получаем данные…</p>
+        <h2 id="activity-title">Активность</h2>
+        <p id="activity-status" role="status"></p>
       </div>
-      <div id="activity-details" class="cards" hidden>
-        <div class="card"><h3>Очередь Radarr</h3><div id="radarr-queue"></div></div>
-        <div class="card"><h3>Очередь Sonarr</h3><div id="sonarr-queue"></div></div>
-        <div class="card"><h3>Загрузки qBittorrent</h3><div id="torrent-jobs"></div></div>
-        <div class="card recent"><h3>Недавно добавлено</h3><div id="media-imports"></div></div>
+      <div id="activity-message" class="activity-panel">
+        <div>
+          <h3 id="activity-message-title">Загружаем активность…</h3>
+          <p id="activity-message-text" role="status" hidden></p>
+        </div>
+        <button id="activity-retry" type="button" hidden>Повторить</button>
+      </div>
+      <div id="activity-details" class="activity-grid" hidden>
+        <section class="activity-panel" aria-labelledby="activity-downloads-title">
+          <h3 id="activity-downloads-title">Загрузки</h3>
+          <div class="activity-body" id="torrent-jobs"></div>
+          <div class="activity-queues">
+            <section aria-labelledby="radarr-queue-title">
+              <h4 id="radarr-queue-title">Фильмы · Radarr</h4>
+              <div class="activity-body" id="radarr-queue"></div>
+            </section>
+            <section aria-labelledby="sonarr-queue-title">
+              <h4 id="sonarr-queue-title">Сериалы · Sonarr</h4>
+              <div class="activity-body" id="sonarr-queue"></div>
+            </section>
+          </div>
+        </section>
+        <section class="activity-panel" aria-labelledby="imports-title">
+          <h3 id="imports-title">Недавно добавлено</h3>
+          <div class="activity-body" id="media-imports"></div>
+        </section>
       </div>
     </section>
     <details class="group" id="service-logs">
@@ -268,7 +311,7 @@
           </div>
         </fieldset>
       </form>
-      <output aria-live="polite"></output>
+      <output id="maintenance-status" aria-live="polite"></output>
     </section>
   </main>
   <script>
@@ -276,6 +319,10 @@
       const byId = id => document.getElementById(id);
       const status = byId('activity-status');
       const details = byId('activity-details');
+      const message = byId('activity-message');
+      const retry = byId('activity-retry');
+      let lastChecked;
+      let refreshTimer;
       const numbers = new Intl.NumberFormat('ru', { maximumFractionDigits: 1 });
       const states = {
         queued: 'В очереди', downloading: 'Загружается', paused: 'Приостановлено',
@@ -291,14 +338,16 @@
       };
       const label = value => Object.hasOwn(states, value) ? states[value] : value;
 
-      function paragraph(parent, value) {
+      function paragraph(parent, value, className = '') {
         const element = document.createElement('p');
         element.textContent = value;
+        element.className = className;
         parent.append(element);
       }
 
-      function list(parent, values, render) {
+      function list(parent, values, render, className = 'activity-list') {
         const element = document.createElement('ul');
+        element.className = className;
         for (const value of values) {
           const row = document.createElement('li');
           render(row, value);
@@ -315,13 +364,12 @@
         if (!items.length) return paragraph(parent, 'Очередь пуста');
         if (total > items.length) paragraph(parent, 'Показано ' + items.length + ' из ' + total);
         list(parent, items, (row, item) => {
-          paragraph(row, item.title);
+          paragraph(row, item.title, 'activity-item-title');
           const states = [...new Set([item.importState, item.status, item.severity !== 'ok' && item.severity]
             .filter(Boolean).map(label))];
-          if (states.length) paragraph(row, states.join(' · '));
+          if (states.length) paragraph(row, states.join(' · '), 'activity-item-meta');
           if (item.reasons.length) {
-            list(row, item.reasons, (reason, message) => { reason.textContent = message; });
-            row.lastElementChild.dataset.warning = '';
+            list(row, item.reasons, (reason, text) => { reason.textContent = text; }, 'activity-reasons');
           }
         });
       }
@@ -333,14 +381,15 @@
         if (source.status !== 'online') return paragraph(parent, 'Данные qBittorrent недоступны');
         if (!source.data.length) return paragraph(parent, 'Нет незавершённых загрузок');
         list(parent, source.data, (row, item) => {
-          paragraph(row, item.name);
+          paragraph(row, item.name, 'activity-item-title');
           const progress = document.createElement('progress');
           progress.max = 1;
           progress.value = item.progress;
           progress.setAttribute('aria-label', item.name);
           row.append(progress);
-          const speed = item.speed > 0 ? numbers.format(item.speed / 1024) + ' КиБ/с' : '';
-          paragraph(row, [numbers.format(item.progress * 100) + ' %', label(item.state), speed].filter(Boolean).join(' · '));
+          const speed = item.speed >= 1048576 ? numbers.format(item.speed / 1048576) + ' МиБ/с'
+            : item.speed > 0 ? numbers.format(item.speed / 1024) + ' КиБ/с' : '';
+          paragraph(row, [numbers.format(item.progress * 100) + ' %', label(item.state), speed].filter(Boolean).join(' · '), 'activity-item-meta');
         });
       }
 
@@ -364,13 +413,15 @@
         if (!data.imports.length && [data.radarr, data.sonarr].every(arr => arr.historyStatus === 'online'))
           paragraph(parent, 'Пока ничего не добавлено');
         if (data.imports.length) list(parent, data.imports, (row, item) => {
-          paragraph(row, item.title);
+          paragraph(row, item.title, 'activity-item-title');
           paragraph(row, item.service + ' · ' + new Date(item.date).toLocaleString('ru') +
-            (item.inJellyfin ? ' · Есть в Jellyfin' : ''));
+            (item.inJellyfin ? ' · Есть в Jellyfin' : ''), 'activity-item-meta');
         });
       }
 
       async function refresh() {
+        clearTimeout(refreshTimer);
+        retry.disabled = true;
         try {
           const response = await fetch('/api/media-activity', { cache: 'no-store', signal: AbortSignal.timeout(6000) });
           if (!response.ok) throw new Error();
@@ -380,16 +431,26 @@
           torrents(data.qbittorrent);
           disk(data.disk);
           imports(data);
-          status.textContent = 'Проверено в ' + new Date(data.checkedAt).toLocaleTimeString('ru');
+          lastChecked = new Date(data.checkedAt).toLocaleTimeString('ru');
+          status.textContent = 'Обновлено в ' + lastChecked;
+          message.hidden = true;
           details.hidden = false;
         } catch {
-          disk();
-          details.hidden = true;
-          status.textContent = 'Данные мониторинга недоступны';
+          const title = byId('activity-message-title');
+          const text = byId('activity-message-text');
+          title.textContent = lastChecked ? 'Не удалось обновить активность' : 'Активность пока недоступна';
+          text.textContent = lastChecked ? 'Показаны данные на ' + lastChecked : 'Сервер не вернул данные о загрузках и медиатеке.';
+          status.textContent = '';
+          if (!lastChecked) disk();
+          text.hidden = false;
+          retry.hidden = false;
+          message.hidden = false;
         } finally {
-          setTimeout(refresh, 15000);
+          retry.disabled = false;
+          refreshTimer = setTimeout(refresh, 15000);
         }
       }
+      retry.addEventListener('click', refresh);
       refresh();
     })();
     for (const link of document.querySelectorAll('a[data-port]')) {
@@ -708,7 +769,7 @@
       const form = updater.querySelector('form');
       const password = updater.querySelector('input');
       const buttons = updater.querySelectorAll('button[type="submit"]');
-      const status = updater.querySelector('output');
+      const status = updater.querySelector('#maintenance-status');
       const archives = updater.querySelector('#jellyfin-backup');
       const restoreActions = updater.querySelector('#restore-actions');
       let archiveMessage;
@@ -719,6 +780,7 @@
       }
       let pending = false;
       let previousUpdateState;
+      let maintenanceRequested = false;
       let trustLan = false;
 
       function show(result) {
@@ -752,17 +814,14 @@
           const actions = result.actions ?? ['update'];
           const busy = ['queued', 'running'].includes(result.state);
           updateReady = actions.includes('update') && !busy && result.state !== 'offline';
-          const completedUpdate = updateRequested && result.state === 'succeeded';
-          if (updateRequested) {
-            if (result.state === 'offline') {
-              updateStatus.textContent = 'Ждём ответа сервера…';
-            } else if (busy) {
-              updateStatus.textContent = result.message || 'Обновление выполняется…';
-            } else if (result.state === 'succeeded' || result.state === 'failed') {
-              updateRequested = false;
-              updateStatus.textContent = result.state === 'failed' ? result.message : '';
-              if (completedUpdate) availableTag = undefined;
-            }
+          const isUpdate = result.operation === 'release.update' || updateRequested && !result.operation;
+          const completedUpdate = isUpdate && result.state === 'succeeded' && previousUpdateState !== result.state;
+          if (isUpdate) {
+            updateRequested = busy || result.state === 'offline' && updateRequested;
+            const message = result.state === 'offline' ? 'Ждём ответа сервера…'
+              : result.message || (busy ? 'Обновление выполняется…' : '');
+            if (updateStatus.textContent !== message) updateStatus.textContent = message;
+            if (completedUpdate) availableTag = undefined;
           }
           syncUpdateButton();
           updater.hidden = !['export', 'backup', 'restore'].some(action => actions.includes(action));
@@ -777,13 +836,15 @@
           }
           previousUpdateState = result.state;
           if (!canRestore || busy) archiveMessage = undefined;
-          show(archiveMessage ? { ...result, message: archiveMessage } : result);
+          const isMaintenance = result.operation?.startsWith('jellyfin.') || maintenanceRequested && !isUpdate;
+          show({ ...result, message: archiveMessage ?? (isMaintenance ? result.message : '') });
+          maintenanceRequested = isMaintenance && busy;
         } catch {
           if (!pending && generation === updatePollGeneration) {
             updateReady = false;
             if (updateRequested) updateStatus.textContent = 'Ждём ответа сервера…';
             syncUpdateButton();
-            show({ state: 'offline', message: 'Скрипт обновления пока недоступен.' });
+            show({ state: 'offline', message: maintenanceRequested ? 'Сервис обслуживания пока недоступен.' : '' });
           }
         }
       }
@@ -820,6 +881,7 @@
           } else {
             const result = await response.json();
             previousUpdateState = result.state;
+            maintenanceRequested = response.status === 202;
             show(result);
           }
         } catch {

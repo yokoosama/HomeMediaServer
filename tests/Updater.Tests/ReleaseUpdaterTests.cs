@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HomeMediaServer.Updater;
 using Xunit;
 
@@ -14,6 +15,24 @@ public sealed class ReleaseUpdaterTests : IDisposable
     private const string NewTag = "v1.1.0";
     private const string SampleCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private readonly string root = Directory.CreateTempSubdirectory("media-release-").FullName;
+
+    [Fact]
+    public void StartsDependenciesBeforeConsumersAndSkipsTheActiveWorkerAndSetup()
+    {
+        var services = JsonNode.Parse("""
+            {
+              "bazarr": {}, "worker-refresh": {}, "jellyseerr": {}, "jellyfin": {},
+              "alloy": {}, "sonarr": {}, "loki": {}, "byparr": {}, "updater": {},
+              "dashboard": {}, "release-worker": {}, "setup": {"profiles":["setup"]}, "custom": {}
+            }
+            """)!.AsObject();
+
+        Assert.Equal(new[]
+        {
+            "updater", "dashboard", "worker-refresh", "loki", "alloy", "sonarr", "bazarr",
+            "jellyfin", "jellyseerr", "byparr", "custom"
+        }, ComposeDeployment.StartupOrder(services));
+    }
 
     [Theory]
     [InlineData(true, true)]

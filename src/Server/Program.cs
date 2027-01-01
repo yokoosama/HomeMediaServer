@@ -195,8 +195,20 @@ internal static partial class QueueProtocol
             var status = JsonNode.Parse(File.ReadAllText(Path.Combine(queue, "status.json")))!.AsObject();
             if (!includeBackups)
                 status.Remove("backups");
-            if (File.Exists(Path.Combine(queue, "request")))
+            var requestPath = Path.Combine(queue, "request");
+            if (File.Exists(requestPath))
             {
+                string request;
+                try { request = File.ReadAllText(requestPath); }
+                catch (FileNotFoundException) { return status; }
+                status["operation"] = request switch
+                {
+                    "update" => "release.update",
+                    "export" => "jellyfin.export",
+                    "backup" => "jellyfin.backup",
+                    _ when request.StartsWith('{') => "jellyfin.restore",
+                    _ => null
+                };
                 if ((string?)status["state"] != "running")
                 {
                     status["state"] = "queued";

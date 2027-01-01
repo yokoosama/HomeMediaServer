@@ -25,7 +25,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         var healthcheck = Assert.IsType<JsonObject>(byparr["healthcheck"]);
         Assert.Equal("5s", healthcheck["interval"]!.GetValue<string>());
         Assert.Equal("1m30s", healthcheck["start_period"]!.GetValue<string>());
-        Assert.Contains("http://127.0.0.1:8191/health", healthcheck["test"]!.AsArray()
+        Assert.Contains("http://127.0.0.1:8191/", healthcheck["test"]!.AsArray()
             .Select(argument => argument!.GetValue<string>()));
         Assert.Null(defaults["services"]!["setup"]);
         Assert.Equal("setup", Assert.Single(model["services"]!["setup"]!["profiles"]!.AsArray())!.GetValue<string>());

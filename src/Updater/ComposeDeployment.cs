@@ -5,28 +5,28 @@ namespace HomeMediaServer.Updater;
 
 internal sealed partial class ComposeDeployment(DockerCli docker, CancellationToken token)
 {
-    internal async Task ActivateAsync(string root, CancellationToken cancellationToken)
+    internal async Task ActivateAsync(string root, CancellationToken cancellationToken, Func<string, Task>? progress = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var model = await RenderAsync();
         var services = model.Configuration["services"]!.AsObject();
-        var core = services.Where(service => service.Value?["profiles"] is null && service.Key is not ("jellyseerr" or "updater" or "grafana" or "loki" or "alloy"))
-            .Select(service => service.Key).ToArray();
-        if (core.Length == 0)
+        var prebuilt = services.All(service => service.Value?["build"] is null);
+        var order = StartupOrder(services);
+        if (order.Length == 0)
         {
-            throw new InvalidOperationException("The release has no core services.");
+            throw new InvalidOperationException("The release has no services to start.");
         }
-        if (services.All(service => service.Value?["build"] is null))
+
+        if (prebuilt)
         {
-            await model.Docker.RequireComposeAsync("Could not start the release images.",
-                "--parallel", "1", "up", "-d", "--wait", "--wait-timeout", "300", "--pull", "missing", "--no-build");
+            await StartServicesAsync(model.Docker, order, prebuilt: true, progress);
             return;
         }
 
         await model.Docker.RequireComposeAsync("Could not build the release services.",
-            "--profile", "setup", "build", "updater", "setup");
-        await model.Docker.RequireComposeAsync("Could not start the new release.",
-            ["--parallel", "1", "up", "-d", "--wait", "--wait-timeout", "180", "--pull", "always", .. core]);
+            "--parallel", "1", "--profile", "setup", "build", "updater", "setup");
+        await StartServicesAsync(model.Docker, order.Where(service =>
+            service is not ("jellyseerr" or "updater" or "grafana" or "loki" or "alloy")).ToArray(), prebuilt: false, progress);
 
         // Bind-mounted individual files may still refer to the old inode after an atomic replacement.
         await model.Docker.RequireComposeAsync("Could not reload the dashboard and request API.",
@@ -63,6 +63,58 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
             if (enhanced.ExitCode != 0)
             {
                 Console.Error.WriteLine("Optional Jellyfin Enhanced setup did not complete.");
+            }
+        }
+    }
+
+    internal static string[] StartupOrder(JsonObject services)
+    {
+        string[] preferred =
+        [
+            "updater", "dashboard", "worker-refresh",
+            "loki", "alloy", "grafana",
+            "qbittorrent", "flaresolverr", "prowlarr", "radarr", "sonarr", "bazarr",
+            "jellyfin", "jellyseerr", "byparr"
+        ];
+        return preferred.Concat(services.Select(service => service.Key))
+            .Distinct(StringComparer.Ordinal)
+            .Where(name => name != "release-worker" && services[name] is JsonObject spec && spec["profiles"] is null)
+            .ToArray();
+    }
+
+    private static async Task StartServicesAsync(DockerCli docker, string[] services, bool prebuilt, Func<string, Task>? progress)
+    {
+        for (var index = 0; index < services.Length; index++)
+        {
+            var service = services[index];
+            if (progress is not null)
+            {
+                await progress($"Запускается {service} ({index + 1} из {services.Length}).");
+            }
+            Console.WriteLine($"Starting release service: {service}");
+            var optional = service is "byparr" or "jellyseerr" or "bazarr" or "flaresolverr" or "grafana" or "loki" or "alloy";
+            var args = new List<string> { "--parallel", "1", "up", "-d", "--pull", prebuilt ? "missing" : "always" };
+            if (prebuilt)
+            {
+                args.Add("--no-build");
+            }
+            if (!optional)
+            {
+                args.AddRange(["--wait", "--wait-timeout", "600"]);
+            }
+            args.Add(service);
+
+            if (optional)
+            {
+                var result = await docker.ComposeAsync([.. args]);
+                if (result.ExitCode != 0)
+                {
+                    Console.Error.WriteLine($"Optional service {service} could not start.");
+                }
+            }
+            else
+            {
+                await docker.RequireComposeAsync($"Could not start release service {service}.", [.. args]);
             }
         }
     }
