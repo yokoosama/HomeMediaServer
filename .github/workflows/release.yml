@@ -81,7 +81,9 @@ jobs:
         run: |
           set -euo pipefail
           HMS_RELEASE_DASHBOARD_REVISION=$(git rev-parse HEAD:src/Dashboard)
-          export HMS_RELEASE_DASHBOARD_REVISION
+          HMS_RELEASE_QBITTORRENT_REVISION=$(git rev-parse HEAD:src/QBittorrent/enable-vuetorrent.sh)
+          HMS_RELEASE_WORKER_REFRESH_REVISION=$(git rev-parse HEAD:src/Updater/refresh-worker.sh)
+          export HMS_RELEASE_DASHBOARD_REVISION HMS_RELEASE_QBITTORRENT_REVISION HMS_RELEASE_WORKER_REFRESH_REVISION
           dotnet tool restore
           dotnet aspire publish --output-path ./aspire-output --non-interactive --nologo
           cp ./aspire-output/docker-compose.yaml ./docker-compose.yml

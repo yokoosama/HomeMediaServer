@@ -68,6 +68,8 @@ AddBuilt("release-worker", "Updater", service =>
 
 Add("worker-refresh", "docker:28-cli", service =>
 {
+    if (Environment.GetEnvironmentVariable("HMS_RELEASE_WORKER_REFRESH_REVISION") is { } revision)
+        service.Labels["io.github.yokoosama.homemediaserver.worker-refresh-revision"] = revision;
     service.Environment["MEDIA_COMPOSE_PROJECT"] = "${COMPOSE_PROJECT_NAME:-media-stack}";
     // Recreate the helper when upgrading from a release with the monitoring stack.
     service.Labels["io.github.yokoosama.homemediaserver.worker-refresh-protocol"] = "3";
@@ -96,6 +98,8 @@ Add("byparr", "ghcr.io/thephaseless/byparr:3.1.1", service =>
 
 Add("qbittorrent", "lscr.io/linuxserver/qbittorrent:5.3.1", service =>
 {
+    if (Environment.GetEnvironmentVariable("HMS_RELEASE_QBITTORRENT_REVISION") is { } revision)
+        service.Labels["io.github.yokoosama.homemediaserver.qbittorrent-revision"] = revision;
     LinuxServerEnvironment(service);
     service.Environment["WEBUI_PORT"] = "5080";
     service.Environment["TORRENTING_PORT"] = "6881";
