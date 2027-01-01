@@ -40,6 +40,10 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         Assert.Null(bazarr["profiles"]);
         var mounts = bazarr["volumes"]!.AsArray();
         Assert.Equal("sonarr", Assert.Single(bazarr["volumes_from"]!.AsArray())!.GetValue<string>());
+        Assert.Equal("service_healthy", bazarr["depends_on"]!["sonarr"]!["condition"]!.GetValue<string>());
+        Assert.Contains("http://127.0.0.1:8989/ping", services["sonarr"]!["healthcheck"]!["test"]!.AsArray()
+            .Select(argument => argument!.GetValue<string>()));
+        Assert.Equal("service_healthy", services["jellyseerr"]!["depends_on"]!["jellyfin"]!["condition"]!.GetValue<string>());
         var bazarrConfig = Assert.Single(mounts)!;
         Assert.Equal("/config", bazarrConfig["target"]!.GetValue<string>());
         Assert.Equal("bazarr-config", bazarrConfig["source"]!.GetValue<string>());
@@ -86,6 +90,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         Assert.NotNull(services["release-worker"]);
         Assert.Null(services["loki"]!["ports"]);
         Assert.Null(services["alloy"]!["ports"]);
+        Assert.Equal("service_started", services["alloy"]!["depends_on"]!["loki"]!["condition"]!.GetValue<string>());
         var updaterNetworks = services["updater"]!["networks"]!.AsObject();
         Assert.True(updaterNetworks.ContainsKey("default"));
         Assert.True(updaterNetworks.ContainsKey("logs"));

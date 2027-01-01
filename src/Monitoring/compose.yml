@@ -12,6 +12,9 @@ services:
 
   alloy:
     image: grafana/alloy:v1.12.2
+    depends_on:
+      loki:
+        condition: service_started
     command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
     environment:
       MEDIA_COMPOSE_PROJECT: "${COMPOSE_PROJECT_NAME:-media-stack}"

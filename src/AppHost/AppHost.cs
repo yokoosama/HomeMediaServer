@@ -136,6 +136,9 @@ Add("bazarr", "lscr.io/linuxserver/bazarr:v1.6.3-ls379", service =>
     LinuxServerEnvironment(service);
     service.Ports = [Port(Variable("BAZARR_BIND_IP", "127.0.0.1"), "BAZARR_PORT", 6767, 6767)];
     service.Volumes = [Named("bazarr", "/config")];
+    service.DependsOn["sonarr"] = new ServiceDependency { Condition = "service_healthy" };
+    service.Healthcheck = Healthcheck("5s", 20,
+        "CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:6767/");
 });
 
 Add("jellyseerr", "ghcr.io/seerr-team/seerr:v3.5.2", service =>
@@ -144,6 +147,7 @@ Add("jellyseerr", "ghcr.io/seerr-team/seerr:v3.5.2", service =>
     service.User = "1000:1000";
     service.Environment["TZ"] = timezone;
     service.Volumes = [Named("jellyseerr", "/app/config")];
+    service.DependsOn["jellyfin"] = new ServiceDependency { Condition = "service_healthy" };
     service.Ports = [Port(lan, "SEERR_PORT", 5055, 5055)];
     service.Healthcheck = Healthcheck("15s", 3, "CMD", "node", "-e",
         """fetch("http://127.0.0.1:5055/api/v1/settings/public").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))""");
@@ -368,6 +372,8 @@ void AddArr(string name, string version, int port, bool useMedia)
         LinuxServerEnvironment(service);
         service.Ports = [Port(lan, name.ToUpperInvariant() + "_PORT", port, port)];
         service.Volumes = [Named(name, "/config")];
+        service.Healthcheck = Healthcheck("5s", 20,
+            "CMD", "curl", "--fail", "--silent", "--output", "/dev/null", $"http://127.0.0.1:{port}/ping");
         if (useMedia)
         {
             service.Volumes.Add(Bind(media, "/data"));
