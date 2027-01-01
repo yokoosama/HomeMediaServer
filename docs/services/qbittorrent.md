@@ -1,6 +1,6 @@
 # qBittorrent
 
-qBittorrent скачивает раздачи по заданиям Radarr и Sonarr. Открой [Web UI](http://localhost:5080) и проверь путь в **Tools → Options → Downloads**.
+qBittorrent скачивает раздачи по заданиям Radarr и Sonarr. На дашборде карточка **qBittorrent** открывает адаптивный интерфейс VueTorrent на [обычном порту Web UI](http://localhost:5080). VueTorrent включается при первом запуске контейнера после установки или обновления. Вход использует учётную запись qBittorrent.
 
 | Параметр | Значение и назначение |
 | --- | --- |

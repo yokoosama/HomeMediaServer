@@ -111,11 +111,20 @@ Add("qbittorrent", "lscr.io/linuxserver/qbittorrent:5.3.1", service =>
     LinuxServerEnvironment(service);
     service.Environment["WEBUI_PORT"] = "5080";
     service.Environment["TORRENTING_PORT"] = "6881";
-    service.Volumes = [Named("qbittorrent", "/config"), Bind(media + "/torrents", "/data/torrents")];
+    service.Environment["DOCKER_MODS"] = "ghcr.io/vuetorrent/vuetorrent-lsio-mod:2.40.0";
+    // Release ZIP extraction and Windows bind mounts need not preserve executable bits.
+    service.Entrypoint = ["/bin/sh", "-ec",
+        "mkdir -p /custom-cont-init.d && install -m 755 /hms-vuetorrent.sh /custom-cont-init.d/vuetorrent && exec /init"];
+    service.Volumes =
+    [
+        Named("qbittorrent", "/config"),
+        Bind(media + "/torrents", "/data/torrents"),
+        Bind("./src/QBittorrent/enable-vuetorrent.sh", "/hms-vuetorrent.sh", readOnly: true)
+    ];
     var torrentPort = Variable("TORRENT_PORT", "6881");
     service.Ports = [Port(lan, "QBITTORRENT_PORT", 5080, 5080), torrentPort + ":6881", torrentPort + ":6881/udp"];
-    service.Healthcheck = Healthcheck("5s", 10,
-        "CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:5080/");
+    service.Healthcheck = Healthcheck("5s", 10, "CMD-SHELL",
+        "curl --fail --silent http://127.0.0.1:5080/ | grep -qi VueTorrent");
 });
 
 AddArr("radarr", "7.0.3", 7878, useMedia: true);
