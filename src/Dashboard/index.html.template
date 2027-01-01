@@ -19,7 +19,7 @@
     [hidden] { display: none !important; }
     body { margin: 0; }
     main { max-width: 77rem; margin: auto; padding: 1.5rem clamp(1rem, 4vw, 3.5rem) 3rem; }
-    header, .section-heading, .header-links { display: flex; align-items: center; flex-wrap: wrap; }
+    header, .header-links { display: flex; align-items: center; flex-wrap: wrap; }
     header { justify-content: space-between; gap: .75rem 1.5rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
     .header-links { gap: .45rem; }
     .header-links a {
@@ -92,17 +92,36 @@
     .health::before { content: ''; flex: 0 0 .46rem; height: .46rem; border-radius: 50%; background: #a4a7ad; }
     .health[data-state="online"]::before { background: #78dca9; }
     .health[data-state="offline"]::before { background: #ff909e; }
-    .section-heading { align-items: baseline; justify-content: space-between; gap: .25rem 1rem; margin-bottom: .75rem; }
-    .section-heading h2 { margin: 0; }
+    .panel { background: var(--surface); border: 1px solid var(--line); border-radius: .85rem; }
     #activity { scroll-margin-top: 1rem; }
-    #activity-status { margin: 0; color: var(--muted); font-size: .8rem; }
+    .panel-heading, .panel-content { padding: .9rem clamp(.8rem, 3vw, 1.15rem); }
+    .panel-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .35rem 1rem; }
+    .panel-heading h2 { margin: 0; font-size: 1rem; }
+    summary.panel-heading { cursor: pointer; list-style: none; }
+    summary.panel-heading::-webkit-details-marker { display: none; }
+    summary.panel-heading:hover { color: var(--accent); }
+    summary.panel-heading::after {
+      content: '';
+      width: .48rem;
+      height: .48rem;
+      border-right: 2px solid currentColor;
+      border-bottom: 2px solid currentColor;
+      transform: rotate(45deg);
+      margin: -.25rem .15rem 0 auto;
+    }
+    details[open] > summary.panel-heading::after { transform: rotate(225deg); margin-top: .2rem; }
+    .panel-content { border-top: 1px solid var(--line); }
+    #activity-summary, #activity-status { margin: 0; color: var(--muted); font-size: .82rem; }
+    #activity-status { align-self: center; }
+    .activity-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; }
+    .activity-footer:not(:empty) { margin-top: .65rem; }
     .activity-grid { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: .75rem; align-items: start; }
-    .activity-panel {
+    .panel-card {
       min-width: 0;
       padding: 1rem;
       border: 1px solid var(--line);
       border-radius: .85rem;
-      background: var(--surface);
+      background: #141619;
       overflow-wrap: anywhere;
     }
     #activity h3, #activity h4, #activity p { margin: 0; }
@@ -145,7 +164,7 @@
       .primary .cards { grid-template-columns: 1fr; }
       .primary .card { min-height: 7.25rem; }
       .secondary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .activity-grid { grid-template-columns: 1fr; }
+      .activity-grid, .maintenance-grid, .activity-queues { grid-template-columns: 1fr; }
     }
   </style>
 </head>
@@ -194,69 +213,88 @@
         </div>
       </section>
     </nav>
-    <section class="group" id="activity" aria-labelledby="activity-title">
-      <div class="section-heading">
-        <h2 id="activity-title">Активность</h2>
-        <p id="activity-status" role="status"></p>
-      </div>
-      <div id="activity-message" class="activity-panel">
-        <div>
-          <h3 id="activity-message-title">Загружаем активность…</h3>
-          <p id="activity-message-text" role="status" hidden></p>
-        </div>
-        <button id="activity-retry" type="button" hidden>Повторить</button>
-      </div>
-      <div id="activity-details" class="activity-grid" hidden>
-        <section class="activity-panel" aria-labelledby="activity-downloads-title">
-          <h3 id="activity-downloads-title">Загрузки</h3>
-          <div class="activity-body" id="torrent-jobs"></div>
-          <div class="activity-queues">
-            <section aria-labelledby="radarr-queue-title">
-              <h4 id="radarr-queue-title">Фильмы · Radarr</h4>
-              <div class="activity-body" id="radarr-queue"></div>
-            </section>
-            <section aria-labelledby="sonarr-queue-title">
-              <h4 id="sonarr-queue-title">Сериалы · Sonarr</h4>
-              <div class="activity-body" id="sonarr-queue"></div>
-            </section>
+    <details class="group panel" id="activity">
+      <summary class="panel-heading">
+        <h2>Активность</h2>
+        <span id="activity-summary">Проверяем загрузки…</span>
+      </summary>
+      <div class="panel-content">
+        <div id="activity-message" class="panel-card">
+          <div>
+            <h3 id="activity-message-title">Загружаем активность…</h3>
+            <p id="activity-message-text" role="status" hidden></p>
           </div>
-        </section>
-        <section class="activity-panel" aria-labelledby="imports-title">
-          <h3 id="imports-title">Недавно добавлено</h3>
-          <div class="activity-body" id="media-imports"></div>
-        </section>
+          <button id="activity-retry" type="button" hidden>Повторить</button>
+        </div>
+        <div id="activity-details" class="activity-grid" hidden>
+          <section class="panel-card" aria-labelledby="activity-downloads-title">
+            <h3 id="activity-downloads-title">Загрузки</h3>
+            <div class="activity-body" id="torrent-jobs"></div>
+            <div class="activity-queues">
+              <section aria-labelledby="radarr-queue-title">
+                <h4 id="radarr-queue-title">Фильмы · Radarr</h4>
+                <div class="activity-body" id="radarr-queue"></div>
+              </section>
+              <section aria-labelledby="sonarr-queue-title">
+                <h4 id="sonarr-queue-title">Сериалы · Sonarr</h4>
+                <div class="activity-body" id="sonarr-queue"></div>
+              </section>
+            </div>
+          </section>
+          <section class="panel-card" aria-labelledby="imports-title">
+            <h3 id="imports-title">Недавно добавлено</h3>
+            <div class="activity-body" id="media-imports"></div>
+          </section>
+        </div>
+        <div class="activity-footer"><p id="activity-status" role="status" hidden></p></div>
       </div>
-    </section>
-    <section class="group" id="updater" aria-labelledby="maintenance-title" hidden>
-      <h2 id="maintenance-title">Обслуживание</h2>
-      <form aria-label="Обслуживание медиасервера">
-        <div class="actions">
+    </details>
+    <section class="group panel" id="updater" aria-labelledby="maintenance-title" hidden>
+      <div class="panel-heading"><h2 id="maintenance-title">Обслуживание</h2></div>
+      <div class="panel-content">
+        <form aria-label="Обслуживание медиасервера">
           <label>Пароль обслуживания
             <input type="password" required>
           </label>
-        </div>
-        <fieldset id="jellyfin-maintenance">
-          <legend>Настройки и резервные копии Jellyfin</legend>
-          <div class="actions">
-            <button type="submit" value="export" hidden>Экспортировать настройки</button>
-            <button type="submit" value="backup" hidden>Создать резервную копию</button>
-            <button type="submit" value="list-backups" hidden>Выбрать резервную копию</button>
+          <div class="maintenance-grid">
+            <section id="jellyfin-settings" class="panel-card maintenance-card" aria-labelledby="settings-title" hidden>
+              <h3 id="settings-title">Настройки Jellyfin</h3>
+              <p>Сохрани текущие настройки в папку config/jellyfin.</p>
+              <button type="submit" value="export" hidden>Экспортировать настройки</button>
+            </section>
+            <section id="jellyfin-archives" class="panel-card maintenance-card" aria-labelledby="archives-title" hidden>
+              <h3 id="archives-title">Резервные копии Jellyfin</h3>
+              <p>Создай архив или выбери копию для восстановления.</p>
+              <div class="actions">
+                <button type="submit" value="backup" hidden>Создать копию</button>
+                <button type="submit" value="list-backups" hidden>Выбрать копию</button>
+              </div>
+              <div class="actions" id="restore-actions" hidden>
+                <label>Архив Jellyfin
+                  <select id="jellyfin-backup" disabled></select>
+                </label>
+                <button type="submit" value="restore">Восстановить Jellyfin</button>
+              </div>
+            </section>
           </div>
-          <div class="actions" id="restore-actions" hidden>
-            <label>Архив Jellyfin
-              <select id="jellyfin-backup" disabled></select>
-            </label>
-            <button type="submit" value="restore">Восстановить Jellyfin</button>
-          </div>
-        </fieldset>
-      </form>
-      <output id="maintenance-status" aria-live="polite"></output>
+        </form>
+        <output id="maintenance-status" aria-live="polite"></output>
+      </div>
     </section>
   </main>
   <script>
     (() => {
       const byId = id => document.getElementById(id);
+      const section = byId('activity');
+      const summary = byId('activity-summary');
       const status = byId('activity-status');
+      const plurals = new Intl.PluralRules('ru');
+      document.querySelector('a[href="#activity"]').addEventListener('click', () => { section.open = true; });
+      function openFromHash() {
+        if (location.hash === '#activity') section.open = true;
+      }
+      window.addEventListener('hashchange', openFromHash);
+      openFromHash();
       const details = byId('activity-details');
       const message = byId('activity-message');
       const retry = byId('activity-retry');
@@ -326,8 +364,8 @@
           progress.value = item.progress;
           progress.setAttribute('aria-label', item.name);
           row.append(progress);
-          const speed = item.speed >= 1048576 ? numbers.format(item.speed / 1048576) + ' МиБ/с'
-            : item.speed > 0 ? numbers.format(item.speed / 1024) + ' КиБ/с' : '';
+          const speed = item.speed >= 1_000_000 ? numbers.format(item.speed / 1_000_000) + ' MB/s'
+            : item.speed > 0 ? numbers.format(item.speed / 1_000) + ' KB/s' : '';
           paragraph(row, [numbers.format(item.progress * 100) + ' %', label(item.state), speed].filter(Boolean).join(' · '), 'activity-item-meta');
         });
       }
@@ -372,6 +410,11 @@
           imports(data);
           lastChecked = new Date(data.checkedAt).toLocaleTimeString('ru');
           status.textContent = 'Обновлено в ' + lastChecked;
+          status.hidden = false;
+          const count = data.qbittorrent.data?.length ?? 0;
+          const downloads = { one: 'загрузка', few: 'загрузки', many: 'загрузок' };
+          summary.textContent = data.qbittorrent.status === 'online'
+            ? count + ' ' + downloads[plurals.select(count)] : 'Загрузки недоступны';
           message.hidden = true;
           details.hidden = false;
         } catch {
@@ -379,7 +422,8 @@
           const text = byId('activity-message-text');
           title.textContent = lastChecked ? 'Не удалось обновить активность' : 'Активность пока недоступна';
           text.textContent = lastChecked ? 'Показаны данные на ' + lastChecked : 'Сервер не вернул данные о загрузках и медиатеке.';
-          status.textContent = '';
+          status.hidden = true;
+          summary.textContent = lastChecked ? 'Данные на ' + lastChecked : 'Данные недоступны';
           if (!lastChecked) disk();
           text.hidden = false;
           retry.hidden = false;
@@ -543,6 +587,8 @@
       const password = updater.querySelector('input');
       const buttons = updater.querySelectorAll('button[type="submit"]');
       const status = updater.querySelector('#maintenance-status');
+      const settingsCard = updater.querySelector('#jellyfin-settings');
+      const archivesCard = updater.querySelector('#jellyfin-archives');
       const archives = updater.querySelector('#jellyfin-backup');
       const restoreActions = updater.querySelector('#restore-actions');
       let archiveMessage;
@@ -596,6 +642,8 @@
             if (completedUpdate) availableTag = undefined;
           }
           syncUpdateButton();
+          settingsCard.hidden = !actions.includes('export');
+          archivesCard.hidden = !actions.includes('backup') && !actions.includes('restore');
           updater.hidden = !['export', 'backup', 'restore'].some(action => actions.includes(action));
           buttons.forEach(button => {
             const capability = button.value === 'list-backups' ? 'restore' : button.value;
