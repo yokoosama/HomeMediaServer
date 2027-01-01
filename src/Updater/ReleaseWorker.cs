@@ -9,6 +9,7 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
 {
     private string Queue => Path.Combine(root, ".media-server-update");
     private string Request => Path.Combine(Queue, "request");
+    private string? currentOperation;
 
     internal async Task RunAsync()
     {
@@ -36,6 +37,7 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                 {
                     state = previous["state"]!.GetValue<string>();
                     message = previous["message"]!.GetValue<string>();
+                    currentOperation = previous["operation"]?.GetValue<string>();
                 }
             }
             catch (JsonException) { }
@@ -72,6 +74,7 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                     _ when request.StartsWith('{') => "jellyfin.restore",
                     _ => "request.process"
                 };
+                currentOperation = operation;
                 var operationId = Guid.NewGuid().ToString("N");
                 var started = Stopwatch.GetTimestamp();
                 Log(operation, "started", "info", "Выполняется запрос.", operationId);
@@ -82,7 +85,9 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                         FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                     if (request == "update")
                     {
-                        var applied = await ApplyLatestAsync(new ReleaseClient(http), deployment.ActivateAsync, operationId);
+                        var applied = await ApplyLatestAsync(new ReleaseClient(http),
+                            (installation, cancellation) => deployment.ActivateAsync(installation, cancellation,
+                                progress => WriteStateAsync("running", progress)), operationId);
                         message = applied is null ? "Нового стабильного релиза нет." : $"Развёрнут релиз {applied}.";
                     }
                     else
@@ -229,6 +234,7 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
         {
             state,
             message,
+            operation = currentOperation,
             actions = new[] { "update", "export", "backup", "restore" },
             backups,
             heartbeat = DateTimeOffset.UtcNow.ToUnixTimeSeconds()

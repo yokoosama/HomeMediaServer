@@ -41,6 +41,13 @@ public sealed class QueueProtocolTests : IDisposable
         Assert.Equal("offline", (string?)QueueProtocol.Status(root, now.AddMinutes(1), true)["state"]);
         File.WriteAllText(Path.Combine(root, "request"), "update");
         Assert.Equal("queued", (string?)QueueProtocol.Status(root, now, false)["state"]);
+        Assert.Equal("release.update", (string?)QueueProtocol.Status(root, now, false)["operation"]);
+
+        File.WriteAllText(Path.Combine(root, "status.json"), """{"state":"running","message":"Запускается sonarr."}""");
+        Assert.Equal("release.update", (string?)QueueProtocol.Status(root, now, false)["operation"]);
+        Assert.Equal("Запускается sonarr.", (string?)QueueProtocol.Status(root, now, false)["message"]);
+        File.WriteAllText(Path.Combine(root, "request"), "backup");
+        Assert.Equal("jellyfin.backup", (string?)QueueProtocol.Status(root, now, false)["operation"]);
     }
 
     [Theory]

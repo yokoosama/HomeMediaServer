@@ -102,9 +102,9 @@ Add("byparr", "ghcr.io/thephaseless/byparr:3.1.1", service =>
 {
     service.ShmSize = "1gb";
     service.Tmpfs = ["/tmp:exec,mode=1777,size=1G"];
-    // The image checks every 15 minutes by default, while the updater waits 3 minutes.
+    // Check the HTTP listener here. Setup checks browser readiness separately via /health.
     service.Healthcheck = Healthcheck("5s", 10,
-        "CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:8191/health");
+        "CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:8191/");
     service.Healthcheck.StartPeriod = "90s";
 });
 
