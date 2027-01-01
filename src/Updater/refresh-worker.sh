@@ -60,12 +60,30 @@ refresh() (
     fi
 )
 
+retire_monitoring() (
+    revision=$1
+    exec 9>.media-server-start.lock
+    flock -n 9 || exit 1
+    settled && test "$(version_key)" = "$revision" || exit 1
+    configured=$(compose --profile '*' config --services) || exit 1
+    for service in grafana loki alloy; do
+        if printf '%s\n' "$configured" | grep -Fxq "$service"; then
+            continue
+        fi
+        containers=$(docker ps -aq --filter "label=com.docker.compose.project=$project" \
+            --filter "label=com.docker.compose.service=$service") || exit 1
+        for container in $containers; do
+            docker rm -f "$container" || exit 1
+        done
+    done
+)
+
 while :; do
     if settled; then
         revision=$(version_key)
         if test "$revision" != "$(cat "$queue/worker-image-release" 2>/dev/null || true)"; then
-            if ! refresh "$revision"; then
-                printf '%s\n' '{"operation":"worker.refresh","status":"retrying","loglevel":"warning","message":"Could not refresh release-worker; retrying in 30 seconds."}' >&2
+            if ! retire_monitoring "$revision" || ! refresh "$revision"; then
+                printf '%s\n' '{"operation":"worker.refresh","status":"retrying","loglevel":"warning","message":"Could not finish post-release maintenance; retrying in 30 seconds."}' >&2
                 sleep 30
                 continue
             fi

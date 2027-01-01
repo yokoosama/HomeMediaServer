@@ -13,11 +13,12 @@ Compose передаёт базовые значения из `.env.example` с 
 | [qBittorrent](qbittorrent.md) | Пароль и пути загрузок при заданном `QBITTORRENT_PASSWORD`. |
 | [Radarr](radarr.md) и [Sonarr](sonarr.md) | Корневые папки и предпочтения форматов для телевизора, а при заданном пароле qBittorrent также клиент загрузок, удаление обработанных раздач и синхронизация с Prowlarr. |
 | [Jellyfin](jellyfin.md) и [Seerr](seerr.md) | Администратор и конфигурация Jellyfin при заданном `JELLYFIN_ADMIN_PASSWORD`, затем настройки связей Seerr. Для плагина Jellyfin Enhanced есть отдельная команда. |
-| [Prowlarr](prowlarr.md) | Публичные индексаторы и трекеры с настроенными данными входа. См. [список индексаторов и приоритетов](prowlarr.md). |
 | Radarr, Sonarr и Prowlarr | Форма входа при наличии итогового пароля из `ARR_ADMIN_PASSWORD` или `JELLYFIN_ADMIN_PASSWORD`. |
 | [Bazarr](bazarr.md) | Подключение Radarr и Sonarr, профиль ru/en, провайдеры без учётных данных и настройки внешних SRT. |
 
-`config/jellyfin` монтируется в `/desired/jellyfin` только для чтения. Из томов Radarr, Sonarr, Prowlarr, Seerr и Bazarr контейнер читает конфигурацию для работы с API. Журнал записывается в том `setup-logs` и доступен в [Grafana](grafana.md) после удаления контейнера.
+Индексаторы и их прокси настраиваются в веб-интерфейсе [Prowlarr](prowlarr.md). Повторный запуск setup сохраняет существующие записи.
+
+`config/jellyfin` монтируется в `/desired/jellyfin` только для чтения. Из томов Radarr, Sonarr, Prowlarr, Seerr и Bazarr контейнер читает конфигурацию для работы с API. Журнал записывается в том `setup-logs`, даже при удалении одноразового контейнера. При запуске через PowerShell смотри вывод скрипта. После обновления смотри `docker compose logs worker-refresh`.
 
 ## Форматы для телевизора
 

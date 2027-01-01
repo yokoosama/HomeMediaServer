@@ -14,14 +14,11 @@ docker compose --env-file .env.example --env-file .env up -d
 | --- | --- | --- |
 | `LAN_BIND_IP` | `127.0.0.1` | Адрес привязки основных сервисов. Для домашней сети укажи локальный IP сервера или `0.0.0.0`. |
 | `JELLYFIN_BIND_IP` | `LAN_BIND_IP` | Адрес привязки Jellyfin и веб-дашборда. |
-| `GRAFANA_BIND_IP` | `JELLYFIN_BIND_IP`, затем `LAN_BIND_IP` | Адрес привязки Grafana. |
 | `BAZARR_BIND_IP` | `127.0.0.1` | Адрес привязки Bazarr. |
 | `PUBLIC_HOST` | `localhost` | Имя хоста или IP для ссылок в Seerr. |
 | `DASHBOARD_PORT` | `8080` | Порт веб-дашборда. |
-| `DASHBOARD_TRUST_LAN` | `false` | При `true` любой пользователь с доступом к локальному дашборду может читать логи, экспортировать настройки, создавать и восстанавливать резервные копии Jellyfin без пароля. Подтверждение восстановления и вход в Grafana сохраняются. |
+| `DASHBOARD_TRUST_LAN` | `false` | При `true` любой пользователь с доступом к локальному дашборду может экспортировать настройки, создавать и восстанавливать резервные копии Jellyfin без пароля. Восстановление по-прежнему требует подтверждения. |
 | `UPDATER_PASSWORD` | Генерируется при первом запуске защищённого режима | Пароль встроенных логов и обслуживания Jellyfin. При `DASHBOARD_TRUST_LAN=true` не используется. |
-| `GRAFANA_PORT` | `3000` | Порт Grafana. |
-| `GRAFANA_ADMIN_PASSWORD` | `admin` | Начальный пароль Grafana. Для существующего тома меняется через Grafana. |
 | `JELLYFIN_PORT` | `8096` | Веб-порт Jellyfin. |
 | `SEERR_PORT` | `5055` | Веб-порт Seerr. |
 | `QBITTORRENT_PORT` | `5080` | Веб-порт qBittorrent. |
@@ -64,13 +61,12 @@ docker compose --env-file .env.example --env-file .env up -d updater
 | `SEERR_RADARR_PROFILE`, `SEERR_SONARR_PROFILE` | Пусто | Имена профилей Radarr и Sonarr для Seerr. Пустое значение выбирает профиль с наименьшим ID. |
 | `SEERR_SONARR_ANIME_PROFILE` | Пусто | Имя профиля Sonarr для аниме. Если пусто, используется профиль сериалов. |
 | `TV_VIDEO_FORMATS`, `TV_AUDIO_FORMATS` | Списки из [`.env.example`](../.env.example) | Форматы для профилей телевизора. Значения через запятую. Пустой список допустим. |
-| `RUTRACKER_USERNAME`, `RUTRACKER_PASSWORD` | Пусто | Указываются вместе для добавления RuTracker через Byparr. |
 
 ## Дополнительные параметры Compose
 
 | Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
-| `DOCKER_SOCKET` | `/var/run/docker.sock` | Путь к сокету Docker для обновлятора и сбора логов. |
-| `COMPOSE_PROJECT_NAME` | `media-stack` | Имя проекта Compose. От него зависят имена томов и выбор контейнеров для сбора логов. |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Путь к сокету Docker для обновлятора. |
+| `COMPOSE_PROJECT_NAME` | `media-stack` | Имя проекта Compose. От него зависят имена томов и принадлежность контейнеров к проекту. |
 | `PORT` | `8191` | Локальный порт FlareSolverr. |
 | `LOG_LEVEL`, `LOG_HTML`, `CAPTCHA_SOLVER` | `info`, `false`, `none` | Параметры FlareSolverr. |

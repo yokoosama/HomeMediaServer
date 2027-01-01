@@ -19,7 +19,7 @@ Add("dashboard", "nginx:stable-alpine", service =>
     foreach (var (name, port) in new (string, int)[]
     {
         ("QBITTORRENT", 5080), ("RADARR", 7878), ("SONARR", 8989),
-        ("PROWLARR", 9696), ("SEERR", 5055), ("JELLYFIN", 8096), ("GRAFANA", 3000), ("BAZARR", 6767)
+        ("PROWLARR", 9696), ("SEERR", 5055), ("JELLYFIN", 8096), ("BAZARR", 6767)
     })
     {
         service.Environment[name + "_PORT"] = Variable(name + "_PORT", port.ToString());
@@ -33,22 +33,8 @@ Add("dashboard", "nginx:stable-alpine", service =>
     ];
 });
 
-Add("grafana", "grafana/grafana:12.3.1", service =>
-{
-    service.Ports = [Port(Variable("GRAFANA_BIND_IP", jellyfinLan), "GRAFANA_PORT", 3000, 3000)];
-    service.Environment["GF_USERS_ALLOW_SIGN_UP"] = "false";
-    service.Environment["GF_SECURITY_ADMIN_PASSWORD"] = Variable("GRAFANA_ADMIN_PASSWORD", "admin");
-    service.Volumes = [new Volume { Name = "/var/lib/grafana", Type = "volume", Source = "grafana-data", Target = "/var/lib/grafana" }];
-    service.Networks.Add("logs");
-    service.AddConfig(new ConfigReference { Source = "grafana-loki", Target = "/etc/grafana/provisioning/datasources/loki.yml" });
-    service.AddConfig(new ConfigReference { Source = "grafana-dashboards", Target = "/etc/grafana/provisioning/dashboards/home-media.yml" });
-    service.AddConfig(new ConfigReference { Source = "grafana-service-logs", Target = "/etc/grafana/dashboards/service-logs.json" });
-});
-
 AddBuilt("updater", "Server", service =>
 {
-    service.Networks.Add("default");
-    service.Networks.Add("logs");
     service.Environment["UPDATER_PASSWORD"] = Variable("UPDATER_PASSWORD");
     service.Environment["DASHBOARD_TRUST_LAN"] = Variable("DASHBOARD_TRUST_LAN", "false");
     service.Environment["QBITTORRENT_USER"] = Variable("QBITTORRENT_USER", "admin");
@@ -83,8 +69,8 @@ AddBuilt("release-worker", "Updater", service =>
 Add("worker-refresh", "docker:28-cli", service =>
 {
     service.Environment["MEDIA_COMPOSE_PROJECT"] = "${COMPOSE_PROJECT_NAME:-media-stack}";
-    // Recreate the helper on the first update that enables post-release setup.
-    service.Labels["io.github.yokoosama.homemediaserver.worker-refresh-protocol"] = "2";
+    // Recreate the helper when upgrading from a release with the monitoring stack.
+    service.Labels["io.github.yokoosama.homemediaserver.worker-refresh-protocol"] = "3";
     service.Command = ["sh", "/installation/src/Updater/refresh-worker.sh"];
     service.Volumes = [Bind("./", "/installation")];
 });
@@ -102,7 +88,7 @@ Add("byparr", "ghcr.io/thephaseless/byparr:3.1.1", service =>
 {
     service.ShmSize = "1gb";
     service.Tmpfs = ["/tmp:exec,mode=1777,size=1G"];
-    // Check the HTTP listener here. Setup checks browser readiness separately via /health.
+    // Check the HTTP listener without requiring the browser to reach an external site.
     service.Healthcheck = Healthcheck("5s", 10,
         "CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:8191/");
     service.Healthcheck.StartPeriod = "90s";
@@ -184,18 +170,6 @@ AddBuilt("setup", "Setup", service =>
     {
         ["ARR_ADMIN_USERNAME"] = "",
         ["ARR_ADMIN_PASSWORD"] = "",
-        ["RUTRACKER_USERNAME"] = "",
-        ["RUTRACKER_PASSWORD"] = "",
-        ["KINOZAL_USERNAME"] = "",
-        ["KINOZAL_PASSWORD"] = "",
-        ["DXP_USERNAME"] = "",
-        ["DXP_PASSWORD"] = "",
-        ["ANIMELAYER_USERNAME"] = "",
-        ["ANIMELAYER_PASSWORD"] = "",
-        ["ANIDUB_USERNAME"] = "",
-        ["ANIDUB_PASSWORD"] = "",
-        ["ANIMEBYBELKA_COOKIE"] = "",
-        ["ANIMEBYBELKA_USER_AGENT"] = "",
         ["QBITTORRENT_USER"] = "admin",
         ["QBITTORRENT_PASSWORD"] = "",
         ["QBITTORRENT_INITIAL_PASSWORD"] = "",
@@ -238,89 +212,6 @@ compose.ConfigureComposeFile(file =>
 {
     file.Name = "media-stack";
     file.Networks.Clear();
-    file.AddConfig(new Config { Name = "grafana-loki", Content = """
-            apiVersion: 1
-
-            datasources:
-              - name: Loki
-                type: loki
-                uid: home-media-loki
-                access: proxy
-                url: http://loki:3100
-                isDefault: true
-                editable: false
-            """ + "\n" });
-    file.AddConfig(new Config { Name = "grafana-dashboards", Content = """
-            apiVersion: 1
-
-            providers:
-              - name: Home Media Server
-                type: file
-                options:
-                  path: /etc/grafana/dashboards
-            """ + "\n" });
-    file.AddConfig(new Config { Name = "grafana-service-logs", Content = """
-            {
-              "uid": "home-media-service-logs",
-              "title": "Логи сервисов",
-              "schemaVersion": 41,
-              "time": { "from": "now-1h", "to": "now" },
-              "templating": {
-                "list": [
-                  {
-                    "name": "service",
-                    "label": "Сервис",
-                    "type": "query",
-                    "datasource": { "type": "loki", "uid": "home-media-loki" },
-                    "query": {
-                      "type": 1,
-                      "label": "service_name",
-                      "refId": "LokiVariableQueryEditor-VariableQuery"
-                    },
-                    "refresh": 2,
-                    "sort": 1,
-                    "multi": true,
-                    "includeAll": true,
-                    "allValue": ".+",
-                    "current": { "text": "All", "value": "$$__all" }
-                  },
-                  { "name": "operation", "label": "Операция", "type": "textbox", "query": "", "current": { "text": "", "value": "" }, "skipUrlSync": true },
-                  { "name": "status", "label": "Статус", "type": "textbox", "query": "", "current": { "text": "", "value": "" }, "skipUrlSync": true },
-                  { "name": "level", "label": "Уровень", "type": "textbox", "query": "", "current": { "text": "", "value": "" }, "skipUrlSync": true },
-                  { "name": "search", "label": "Текст", "type": "textbox", "query": "", "current": { "text": "", "value": "" }, "skipUrlSync": true }
-                ]
-              },
-              "panels": [
-                {
-                  "id": 1,
-                  "type": "logs",
-                  "title": "Логи",
-                  "datasource": { "type": "loki", "uid": "home-media-loki" },
-                  "gridPos": { "x": 0, "y": 0, "w": 24, "h": 24 },
-                  "options": {
-                    "showTime": true,
-                    "showLabels": false,
-                    "displayedFields": ["service_name", "operation", "status", "level", "___LOG_LINE_BODY___"],
-                    "wrapLogMessage": true,
-                    "prettifyLogMessage": true,
-                    "syntaxHighlighting": true,
-                    "enableLogDetails": true,
-                    "detailsMode": "sidebar",
-                    "showControls": true,
-                    "enableInfiniteScrolling": true,
-                    "sortOrder": "Descending"
-                  },
-                  "targets": [
-                    {
-                      "refId": "A",
-                      "queryType": "range",
-                      "expr": "__SERVICE_LOG_QUERY__"
-                    }
-                  ]
-                }
-              ]
-            }
-            """.Replace("\"__SERVICE_LOG_QUERY__\"", System.Text.Json.JsonSerializer.Serialize(ServiceLogQuery.GrafanaExpression)) + "\n" });
     foreach (var volume in file.Services.Values.SelectMany(service => service.Volumes)
                  .Where(volume => volume.Type == "volume").Select(volume => volume.Source!).Distinct())
     {

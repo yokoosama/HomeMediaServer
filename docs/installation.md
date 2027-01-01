@@ -22,10 +22,9 @@
    Порядок запуска в скрипте:
 
    1. API обновления, дашборд и release-worker.
-   2. Loki, Alloy и Grafana. Alloy также зависит от Loki в Compose.
-   3. qBittorrent, FlareSolverr, Prowlarr, Radarr, Sonarr и Bazarr. Bazarr использует монтирование Sonarr и ждёт, пока его API ответит на `/ping`.
-   4. Jellyfin и Seerr. Compose запускает Seerr после успешного healthcheck Jellyfin. Скрипт ждёт Seerr до пяти минут. Если API ещё недоступен, настройка остальных сервисов продолжается.
-   5. Byparr. Его готовность нужна для поиска через подключённые к нему индексаторы.
+   2. qBittorrent, FlareSolverr, Prowlarr, Radarr, Sonarr и Bazarr. Bazarr использует монтирование Sonarr и ждёт, пока его API ответит на `/ping`.
+   3. Jellyfin и Seerr. Compose запускает Seerr после успешного healthcheck Jellyfin. Скрипт ждёт Seerr до пяти минут. Если API ещё недоступен, настройка остальных сервисов продолжается.
+   4. Byparr. Его готовность нужна для поиска через подключённые к нему индексаторы.
 
    После запуска сервисов скрипт автоматически выполняет `setup` и запускает worker-refresh. Временный пароль qBittorrent берётся из журнала контейнера, если задан постоянный пароль.
 
@@ -66,8 +65,6 @@
 После настройки учётных записей добавь в `.env` строку `JELLYFIN_BIND_IP=0.0.0.0` и выполни `docker compose --env-file .env.example --env-file .env up -d`. Это откроет Jellyfin и дашборд в сети. На Windows IPv4 сервера можно посмотреть командой `ipconfig`. В приложении ТВ введи, например, `http://192.168.1.50:8096`, подставив IP сервера и значение `JELLYFIN_PORT`.
 
 Если нужны и веб-интерфейсы Seerr, qBittorrent, Radarr, Sonarr и Prowlarr, задай `LAN_BIND_IP=0.0.0.0`. По умолчанию он равен `127.0.0.1`. Для внешних ссылок в Seerr задай `PUBLIC_HOST` равным LAN IP или имени сервера. После правок выполни `docker compose --env-file .env.example --env-file .env up -d` и повтори запуск `setup`. Дашборд доступен по адресу вида `http://192.168.1.50:8080`.
-
-Grafana по умолчанию использует ту же привязку, что и дашборд. Чтобы оставить веб-интерфейс логов доступным только на сервере, задай `GRAFANA_BIND_IP=127.0.0.1` и выполни `docker compose --env-file .env.example --env-file .env up -d`.
 
 Если сервис недоступен, проверь [диагностику](troubleshooting.md).
 

@@ -22,14 +22,14 @@ public sealed class ReleaseUpdaterTests : IDisposable
         var services = JsonNode.Parse("""
             {
               "bazarr": {}, "worker-refresh": {}, "jellyseerr": {}, "jellyfin": {},
-              "alloy": {}, "sonarr": {}, "loki": {}, "byparr": {}, "updater": {},
+              "sonarr": {}, "byparr": {}, "updater": {},
               "dashboard": {}, "release-worker": {}, "setup": {"profiles":["setup"]}, "custom": {}
             }
             """)!.AsObject();
 
         Assert.Equal(new[]
         {
-            "updater", "dashboard", "worker-refresh", "loki", "alloy", "sonarr", "bazarr",
+            "updater", "dashboard", "worker-refresh", "sonarr", "bazarr",
             "jellyfin", "jellyseerr", "byparr", "custom"
         }, ComposeDeployment.StartupOrder(services));
     }
@@ -107,7 +107,6 @@ public sealed class ReleaseUpdaterTests : IDisposable
         files.Remove("src/Updater/Dockerfile");
         files.Remove("src/Setup/Dockerfile");
         files.Remove("src/Server/Dockerfile");
-        files.Add("src/Monitoring/compose.yml", "monitoring compose");
         files.Add("src/Updater/refresh-worker.sh", "refresh script");
         using var http = CreateHttp(MakeArchive(files));
         var worker = new ReleaseWorker(root, new DockerCli(root, default), default);

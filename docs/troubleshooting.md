@@ -16,4 +16,4 @@ docker compose ps
 docker compose logs --tail 100 jellyfin jellyseerr
 ```
 
-Для поиска по логам нескольких сервисов используй [Grafana](services/grafana.md).
+Для нескольких сервисов перечисли их имена в одной команде, например `docker compose logs --tail 100 worker-refresh release-worker`.

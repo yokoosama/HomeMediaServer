@@ -17,10 +17,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$install/.media-server-update/public" "$install/src/Monitoring" \
+mkdir -p "$install/.media-server-update/public" \
   "$install/media/"{movies,tvshows,anime}
 cp "$root/docker-compose.yml" "$install/docker-compose.yml"
-cp "$root/src/Monitoring/compose.yml" "$install/src/Monitoring/compose.yml"
 UPDATER_PASSWORD='' DASHBOARD_TRUST_LAN=false docker compose --project-directory "$install" --file "$install/docker-compose.yml" \
   --env-file /dev/null config --format json |
   jq --arg worker "$1" --arg server "$2" '
@@ -82,7 +81,4 @@ rejected_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
   -H 'Origin: http://example.invalid' -H 'Content-Type: application/json' \
   --data '{"action":"list-backups"}' "$origin/api/update")
 test "$rejected_status" = 403
-logs_status=$(curl --silent --max-time 2 -o /dev/null -w '%{http_code}' \
-  -H "Origin: $origin" -H 'Content-Type: application/json' --data '{"minutes":0}' "$origin/api/logs")
-test "$logs_status" = 400
 test ! -f "$install/.env"
