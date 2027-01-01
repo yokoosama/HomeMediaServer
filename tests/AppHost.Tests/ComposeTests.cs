@@ -118,6 +118,11 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         var services = model["services"]!;
         Assert.Equal("./src/Setup", services["setup"]!["build"]!["context"]!.GetValue<string>());
         Assert.Equal("./src/Server", services["updater"]!["build"]!["context"]!.GetValue<string>());
+        var qbittorrent = services["qbittorrent"]!;
+        Assert.Contains(qbittorrent["volumes"]!.AsArray(), mount =>
+            mount?["source"]?.GetValue<string>() == "./src/QBittorrent/enable-vuetorrent.sh" &&
+            mount["target"]?.GetValue<string>() == "/hms-vuetorrent.sh" &&
+            mount["read_only"]?.GetValue<bool>() == true);
         Assert.Equal("./", Assert.Single(services["worker-refresh"]!["volumes"]!.AsArray())!["source"]!.GetValue<string>());
         foreach (var service in new[] { "grafana", "loki", "alloy" })
         {
