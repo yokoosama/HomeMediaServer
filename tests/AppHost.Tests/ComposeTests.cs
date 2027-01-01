@@ -29,6 +29,11 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
             .Select(argument => argument!.GetValue<string>()));
         Assert.Null(defaults["services"]!["setup"]);
         Assert.Equal("setup", Assert.Single(model["services"]!["setup"]!["profiles"]!.AsArray())!.GetValue<string>());
+        var overrides = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: true, allProfiles: true);
+        var setup = overrides["services"]!["setup"]!["environment"]!.AsObject();
+        Assert.False(setup.ContainsKey("RUTRACKER_USERNAME"));
+        Assert.False(setup.ContainsKey("RUTRACKER_PASSWORD"));
+        Assert.True(setup.ContainsKey("QBITTORRENT_PASSWORD"));
     }
 
     [Fact]

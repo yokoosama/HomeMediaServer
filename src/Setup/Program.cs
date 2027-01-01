@@ -91,8 +91,6 @@ void Configure()
     var tvFormats = new TvFormats(Environment.GetEnvironmentVariable);
     var password = Env("QBITTORRENT_PASSWORD");
     var jellyfinPassword = Env("JELLYFIN_ADMIN_PASSWORD");
-    var trackerUser = Env("RUTRACKER_USERNAME").Trim();
-    var trackerPassword = Env("RUTRACKER_PASSWORD");
     var arrUser = Env("ARR_ADMIN_USERNAME") is { Length: > 0 } user ? user : Env("JELLYFIN_ADMIN_USER");
     var arrPassword = Env("ARR_ADMIN_PASSWORD") is { Length: > 0 } ownPassword ? ownPassword : jellyfinPassword;
     Arr Open(string name, int port, string version) => MediaApi.WaitFor(() => new Arr(api, configs, name, port, version), name);
@@ -131,71 +129,6 @@ void Configure()
     SetupWorkflow.ConfigureConnections(
         () => jellyfinPassword.Length != 0 ? jellyfin.Configure() : null,
         server => seerr.Configure(apps, server));
-    if (trackerUser.Length != 0 && trackerPassword.Length != 0)
-    {
-        ConfigureIndexer("RuTracker (Byparr)", arr =>
-        {
-            MediaApi.WaitFor(() => api.Send("http://byparr:8191/health", timeout: 5), "Byparr");
-            arr.ConfigureRuTracker(trackerUser, trackerPassword);
-        });
-        ConfigureIndexer("RuTracker (FlareSolverr)", arr =>
-        {
-            MediaApi.WaitFor(() => api.Send("http://flaresolverr:8191/", timeout: 5), "FlareSolverr");
-            arr.ConfigureRuTracker(trackerUser, trackerPassword, fallback: true);
-        });
-    }
-    else if (trackerUser.Length != 0 || trackerPassword.Length != 0)
-        Console.WriteLine("RuTracker setup skipped: set both RUTRACKER_USERNAME and RUTRACKER_PASSWORD in .env.");
-
-    ConfigureIndexer("NNM-Club", arr => arr.AddIndexer("noname-club", 40));
-    ConfigureIndexer("Nyaa.si", arr => arr.AddIndexer("nyaasi", 45));
-    ConfigureIndexer("RuTor", arr => arr.AddIndexer("rutor", 41));
-    ConfigureIndexer("MegaPeer", arr => arr.AddIndexer("megapeer", 43));
-    ConfigureIndexer("NewStudio", arr => arr.AddIndexer("newstudio", 42));
-    ConfigureLoginIndexer("Kinozal", "kinozal", 44, "KINOZAL");
-    ConfigureLoginIndexer("DXP", "dxp", 41, "DXP");
-    ConfigureLoginIndexer("AnimeLayer", "animelayer", 42, "ANIMELAYER");
-    ConfigureLoginIndexer("AniDub", "anidub", 46, "ANIDUB", implementation: "anidub");
-
-    var belkaCookie = Env("ANIMEBYBELKA_COOKIE");
-    var belkaUserAgent = Env("ANIMEBYBELKA_USER_AGENT");
-    if (HasCredentials("Anime by Belka", belkaCookie, belkaUserAgent, "ANIMEBYBELKA_COOKIE", "ANIMEBYBELKA_USER_AGENT"))
-        ConfigureIndexer("Anime by Belka", arr => arr.AddIndexer("animebybelka", 43,
-            Json.Object(new { cookie = belkaCookie, useragent = belkaUserAgent })));
-
-    void ConfigureLoginIndexer(string name, string definitionName, int priority, string prefix, string implementation = "cardigann")
-    {
-        var userVariable = $"{prefix}_USERNAME";
-        var passwordVariable = $"{prefix}_PASSWORD";
-        var username = Env(userVariable).Trim();
-        var indexerPassword = Env(passwordVariable);
-        if (HasCredentials(name, username, indexerPassword, userVariable, passwordVariable))
-            ConfigureIndexer(name, arr => arr.AddIndexer(definitionName, priority,
-                Json.Object(new { username, password = indexerPassword }), implementation));
-    }
-
-    static bool HasCredentials(string name, string first, string second, string firstVariable, string secondVariable)
-    {
-        if (first.Length != 0 && second.Length != 0)
-            return true;
-        if (first.Length != 0 || second.Length != 0)
-            Console.WriteLine($"{name} setup skipped: set both {firstVariable} and {secondVariable} in .env.");
-        return false;
-    }
-
-    void ConfigureIndexer(string name, Action<Arr> configure)
-    {
-        try
-        {
-            prowlarr ??= Open("prowlarr", 9696, "v1");
-            configure(prowlarr);
-        }
-        catch (Exception error) when (SetupWorkflow.ExpectedFailure(error))
-        {
-            Console.WriteLine($"{name} setup skipped: {error.Message}");
-        }
-    }
-
     if (arrPassword.Length != 0)
     {
         prowlarr ??= Open("prowlarr", 9696, "v1");

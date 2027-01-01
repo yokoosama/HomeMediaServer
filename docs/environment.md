@@ -61,13 +61,12 @@ docker compose --env-file .env.example --env-file .env up -d updater
 | `SEERR_RADARR_PROFILE`, `SEERR_SONARR_PROFILE` | Пусто | Имена профилей Radarr и Sonarr для Seerr. Пустое значение выбирает профиль с наименьшим ID. |
 | `SEERR_SONARR_ANIME_PROFILE` | Пусто | Имя профиля Sonarr для аниме. Если пусто, используется профиль сериалов. |
 | `TV_VIDEO_FORMATS`, `TV_AUDIO_FORMATS` | Списки из [`.env.example`](../.env.example) | Форматы для профилей телевизора. Значения через запятую. Пустой список допустим. |
-| `RUTRACKER_USERNAME`, `RUTRACKER_PASSWORD` | Пусто | Указываются вместе для добавления RuTracker через Byparr. |
 
 ## Дополнительные параметры Compose
 
 | Переменная | По умолчанию | Назначение |
 | --- | --- | --- |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Путь к сокету Docker для обновлятора. |
-| `COMPOSE_PROJECT_NAME` | `media-stack` | Имя проекта Compose. От него зависят имена томов и выбор контейнеров для сбора логов. |
+| `COMPOSE_PROJECT_NAME` | `media-stack` | Имя проекта Compose. От него зависят имена томов и принадлежность контейнеров к проекту. |
 | `PORT` | `8191` | Локальный порт FlareSolverr. |
 | `LOG_LEVEL`, `LOG_HTML`, `CAPTCHA_SOLVER` | `info`, `false`, `none` | Параметры FlareSolverr. |

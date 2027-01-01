@@ -88,7 +88,7 @@ Add("byparr", "ghcr.io/thephaseless/byparr:3.1.1", service =>
 {
     service.ShmSize = "1gb";
     service.Tmpfs = ["/tmp:exec,mode=1777,size=1G"];
-    // Check the HTTP listener here. Setup checks browser readiness separately via /health.
+    // Check the HTTP listener without requiring the browser to reach an external site.
     service.Healthcheck = Healthcheck("5s", 10,
         "CMD", "curl", "--fail", "--silent", "--output", "/dev/null", "http://127.0.0.1:8191/");
     service.Healthcheck.StartPeriod = "90s";
@@ -170,18 +170,6 @@ AddBuilt("setup", "Setup", service =>
     {
         ["ARR_ADMIN_USERNAME"] = "",
         ["ARR_ADMIN_PASSWORD"] = "",
-        ["RUTRACKER_USERNAME"] = "",
-        ["RUTRACKER_PASSWORD"] = "",
-        ["KINOZAL_USERNAME"] = "",
-        ["KINOZAL_PASSWORD"] = "",
-        ["DXP_USERNAME"] = "",
-        ["DXP_PASSWORD"] = "",
-        ["ANIMELAYER_USERNAME"] = "",
-        ["ANIMELAYER_PASSWORD"] = "",
-        ["ANIDUB_USERNAME"] = "",
-        ["ANIDUB_PASSWORD"] = "",
-        ["ANIMEBYBELKA_COOKIE"] = "",
-        ["ANIMEBYBELKA_USER_AGENT"] = "",
         ["QBITTORRENT_USER"] = "admin",
         ["QBITTORRENT_PASSWORD"] = "",
         ["QBITTORRENT_INITIAL_PASSWORD"] = "",
