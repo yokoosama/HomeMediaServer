@@ -58,9 +58,6 @@ refresh() (
             "$host_root" "$host_socket" | sed 's/\$/$$/g' > "$override"
         compose -f docker-compose.yml -f "$override" up -d --no-deps --no-build release-worker || exit 1
     fi
-
-    printf '%s\n' "$revision" > "$queue/.worker-image-release.tmp"
-    mv "$queue/.worker-image-release.tmp" "$queue/worker-image-release"
 )
 
 while :; do
@@ -72,6 +69,11 @@ while :; do
                 sleep 30
                 continue
             fi
+            if ! compose exec -T release-worker dotnet /app/HomeMediaServer.Updater.dll --configure-if-needed; then
+                printf '%s\n' '{"operation":"setup.auto","status":"failed","loglevel":"error","message":"Automatic setup did not complete. Check the setup and worker-refresh logs."}' >&2
+            fi
+            printf '%s\n' "$revision" > "$queue/.worker-image-release.tmp"
+            mv "$queue/.worker-image-release.tmp" "$queue/worker-image-release"
         fi
     fi
     sleep 5

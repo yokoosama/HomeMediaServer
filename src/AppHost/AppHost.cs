@@ -83,6 +83,8 @@ AddBuilt("release-worker", "Updater", service =>
 Add("worker-refresh", "docker:28-cli", service =>
 {
     service.Environment["MEDIA_COMPOSE_PROJECT"] = "${COMPOSE_PROJECT_NAME:-media-stack}";
+    // Recreate the helper on the first update that enables post-release setup.
+    service.Labels["io.github.yokoosama.homemediaserver.worker-refresh-protocol"] = "2";
     service.Command = ["sh", "/installation/src/Updater/refresh-worker.sh"];
     service.Volumes = [Bind("./", "/installation")];
 });
@@ -151,6 +153,7 @@ Add("jellyseerr", "ghcr.io/seerr-team/seerr:v3.5.2", service =>
     service.Ports = [Port(lan, "SEERR_PORT", 5055, 5055)];
     service.Healthcheck = Healthcheck("15s", 3, "CMD", "node", "-e",
         """fetch("http://127.0.0.1:5055/api/v1/settings/public").then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))""");
+    service.Healthcheck.StartPeriod = "180s";
 });
 
 Add("jellyfin", "jellyfin/jellyfin:12.4", service =>
