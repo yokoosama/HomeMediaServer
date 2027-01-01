@@ -21,25 +21,25 @@
 
    Порядок запуска в скрипте:
 
-   1. API обновления, дашборд, release-worker и worker-refresh.
+   1. API обновления, дашборд и release-worker.
    2. Loki, Alloy и Grafana. Alloy также зависит от Loki в Compose.
    3. qBittorrent, FlareSolverr, Prowlarr, Radarr, Sonarr и Bazarr. Bazarr использует монтирование Sonarr и ждёт, пока его API ответит на `/ping`.
-   4. Jellyfin и Seerr. Compose запускает Seerr после успешного healthcheck Jellyfin.
+   4. Jellyfin и Seerr. Compose запускает Seerr после успешного healthcheck Jellyfin. Скрипт ждёт Seerr до пяти минут. Если API ещё недоступен, настройка остальных сервисов продолжается.
    5. Byparr. Его готовность нужна для поиска через подключённые к нему индексаторы.
 
-   Одноразовый `setup` запускается отдельно на следующем шаге.
+   После запуска сервисов скрипт автоматически выполняет `setup` и запускает worker-refresh. Временный пароль qBittorrent берётся из журнала контейнера, если задан постоянный пароль.
 
    Для обычного запуска `.env.example` ограничивает число одновременных операций Compose до одной. Параметр `COMPOSE_PARALLEL_LIMIT` в `.env` может переопределить это значение.
 
    Релизный Compose загружает готовые образы из публичного GHCR для Linux amd64 и arm64. Установка из Git-клона по-прежнему собирает собственные сервисы локально.
 
-4. Для новой установки с qBittorrent посмотри временный пароль через `docker compose logs --tail 100 qbittorrent` и укажи его в `QBITTORRENT_INITIAL_PASSWORD`. Затем запусти настройку. После успешного запуска удали временный пароль из `.env`.
+4. Если запускал стек напрямую через Compose и нужно применить настройки вручную, для новой установки с qBittorrent посмотри временный пароль через `docker compose logs --tail 100 qbittorrent` и укажи его в `QBITTORRENT_INITIAL_PASSWORD`. Затем запусти настройку. После успешного запуска удали временный пароль из `.env`.
 
    ```sh
    docker compose --env-file .env.example --env-file .env run --rm --no-deps -T setup
    ```
 
-5. Открой [дашборд](http://localhost:8080) на сервере и войди в Jellyfin. Для ручной настройки локальной медиатеки можно пропустить запуск `setup` и пройти мастер Jellyfin, указав пути из таблицы ниже. Для запросов на загрузку войди в [Seerr](services/seerr.md) через Jellyfin и добавь [индексатор в Prowlarr](services/prowlarr.md).
+5. Открой [дашборд](http://localhost:8080) на сервере и войди в Jellyfin. Если Jellyfin ещё не настроен, пройди его мастер, указав пути из таблицы ниже. Для запросов на загрузку войди в [Seerr](services/seerr.md) через Jellyfin и добавь [индексатор в Prowlarr](services/prowlarr.md).
 
 ## Медиатека
 

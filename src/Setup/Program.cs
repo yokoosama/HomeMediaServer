@@ -133,8 +133,16 @@ void Configure()
         server => seerr.Configure(apps, server));
     if (trackerUser.Length != 0 && trackerPassword.Length != 0)
     {
-        ConfigureIndexer("RuTracker (Byparr)", arr => arr.ConfigureRuTracker(trackerUser, trackerPassword));
-        ConfigureIndexer("RuTracker (FlareSolverr)", arr => arr.ConfigureRuTracker(trackerUser, trackerPassword, fallback: true));
+        ConfigureIndexer("RuTracker (Byparr)", arr =>
+        {
+            MediaApi.WaitFor(() => api.Send("http://byparr:8191/health", timeout: 5), "Byparr");
+            arr.ConfigureRuTracker(trackerUser, trackerPassword);
+        });
+        ConfigureIndexer("RuTracker (FlareSolverr)", arr =>
+        {
+            MediaApi.WaitFor(() => api.Send("http://flaresolverr:8191/", timeout: 5), "FlareSolverr");
+            arr.ConfigureRuTracker(trackerUser, trackerPassword, fallback: true);
+        });
     }
     else if (trackerUser.Length != 0 || trackerPassword.Length != 0)
         Console.WriteLine("RuTracker setup skipped: set both RUTRACKER_USERNAME and RUTRACKER_PASSWORD in .env.");

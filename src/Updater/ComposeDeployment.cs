@@ -19,7 +19,7 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         if (services.All(service => service.Value?["build"] is null))
         {
             await model.Docker.RequireComposeAsync("Could not start the release images.",
-                "--parallel", "1", "up", "-d", "--wait", "--wait-timeout", "180", "--pull", "missing", "--no-build");
+                "--parallel", "1", "up", "-d", "--wait", "--wait-timeout", "300", "--pull", "missing", "--no-build");
             return;
         }
 
@@ -50,20 +50,8 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
         {
             return;
         }
-        var initial = setup["QBITTORRENT_INITIAL_PASSWORD"]?.GetValue<string>();
-        var password = setup["QBITTORRENT_PASSWORD"]?.GetValue<string>();
-        var args = new List<string> { "run", "--rm", "--no-deps", "-T" };
-        if (!string.IsNullOrEmpty(password) && (string.IsNullOrEmpty(initial) || initial == password))
-        {
-            var logs = await model.Docker.CaptureComposeAsync("logs", "--no-color", "qbittorrent");
-            var temporary = TemporaryPassword().Matches(logs.Output).LastOrDefault();
-            if (logs.ExitCode == 0 && temporary is not null)
-            {
-                args.AddRange(["-e", "QBITTORRENT_INITIAL_PASSWORD=" + temporary.Groups[1].Value]);
-            }
-        }
-        args.Add("setup");
-        await model.Docker.RequireComposeAsync("Could not configure the release.", [.. args]);
+
+        await ConfigureServicesAsync(model);
         if (!string.IsNullOrEmpty(setup["JELLYFIN_ADMIN_PASSWORD"]?.GetValue<string>()))
         {
             string[] command = ["run", "--rm", "--no-deps", "-T", "setup"];
@@ -77,6 +65,53 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
                 Console.Error.WriteLine("Optional Jellyfin Enhanced setup did not complete.");
             }
         }
+    }
+
+    internal async Task ConfigureAsync(string root, bool onlyIfNeeded)
+    {
+        token.ThrowIfCancellationRequested();
+        using var operationLock = File.Open(Path.Combine(root, ".media-server-start.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var release = Path.Combine(root, "release-version.json");
+        var revision = File.Exists(release) ? await File.ReadAllTextAsync(release, token) : null;
+        var marker = Path.Combine(root, ".media-server-update", "configured-release.json");
+        if (onlyIfNeeded && revision is not null && File.Exists(marker) &&
+            await File.ReadAllTextAsync(marker, token) == revision)
+        {
+            return;
+        }
+
+        using var model = await RenderAsync();
+        await ConfigureServicesAsync(model);
+        if (revision is not null)
+        {
+            await InstallationFiles.WriteAsync(marker, revision);
+        }
+    }
+
+    private static async Task ConfigureServicesAsync(DeploymentModel model)
+    {
+        var setup = model.Configuration["services"]?["setup"];
+        if (setup is null)
+        {
+            return;
+        }
+
+        var environment = setup["environment"];
+        var initial = environment?["QBITTORRENT_INITIAL_PASSWORD"]?.GetValue<string>();
+        var password = environment?["QBITTORRENT_PASSWORD"]?.GetValue<string>();
+        var args = new List<string> { "run", "--rm", "--no-deps", "-T" };
+        if (!string.IsNullOrEmpty(password) && (string.IsNullOrEmpty(initial) || initial == password))
+        {
+            var logs = await model.Docker.CaptureComposeAsync("logs", "--no-color", "qbittorrent");
+            var temporary = TemporaryPassword().Matches(logs.Output).LastOrDefault();
+            if (logs.ExitCode == 0 && temporary is not null)
+            {
+                args.AddRange(["-e", "QBITTORRENT_INITIAL_PASSWORD=" + temporary.Groups[1].Value]);
+            }
+        }
+        args.Add("setup");
+        await model.Docker.RequireComposeAsync("Could not configure the release.", [.. args]);
     }
 
     internal async Task<DeploymentModel> RenderAsync()

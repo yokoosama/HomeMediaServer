@@ -44,6 +44,7 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         Assert.Contains("http://127.0.0.1:8989/ping", services["sonarr"]!["healthcheck"]!["test"]!.AsArray()
             .Select(argument => argument!.GetValue<string>()));
         Assert.Equal("service_healthy", services["jellyseerr"]!["depends_on"]!["jellyfin"]!["condition"]!.GetValue<string>());
+        Assert.Equal("3m0s", services["jellyseerr"]!["healthcheck"]!["start_period"]!.GetValue<string>());
         var bazarrConfig = Assert.Single(mounts)!;
         Assert.Equal("/config", bazarrConfig["target"]!.GetValue<string>());
         Assert.Equal("bazarr-config", bazarrConfig["source"]!.GetValue<string>());
