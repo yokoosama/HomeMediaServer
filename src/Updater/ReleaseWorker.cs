@@ -87,7 +87,8 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
                     {
                         var applied = await ApplyLatestAsync(new ReleaseClient(http),
                             (installation, cancellation) => deployment.ActivateAsync(installation, cancellation,
-                                progress => WriteStateAsync("running", progress)), operationId);
+                                progress => WriteStateAsync("running", progress)), operationId,
+                            staging => deployment.PrepareImagesAsync(root, staging, progress => WriteStateAsync("running", progress)));
                         message = applied is null ? "Нового стабильного релиза нет." : $"Развёрнут релиз {applied}.";
                     }
                     else
@@ -116,7 +117,8 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
         }
     }
 
-    internal async Task<string?> ApplyLatestAsync(ReleaseClient client, Func<string, CancellationToken, Task> activate, string? operationId = null)
+    internal async Task<string?> ApplyLatestAsync(ReleaseClient client, Func<string, CancellationToken, Task> activate,
+        string? operationId = null, Func<string, Task>? prepare = null)
     {
         var transaction = new ReleaseTransaction(root);
         transaction.Recover();
@@ -142,6 +144,11 @@ internal sealed class ReleaseWorker(string root, DockerCli docker, CancellationT
             if (package is null || package.Tag != asset.Tag || package.Repository != installed.Repository)
             {
                 throw new InvalidOperationException("The archive metadata does not match the selected release.");
+            }
+
+            if (prepare is not null)
+            {
+                await prepare(transaction.Staging);
             }
 
             var deployMessage = $"Развёртывается релиз {asset.Tag}.";

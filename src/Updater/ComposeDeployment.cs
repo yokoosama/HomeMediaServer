@@ -5,6 +5,34 @@ namespace HomeMediaServer.Updater;
 
 internal sealed partial class ComposeDeployment(DockerCli docker, CancellationToken token)
 {
+    internal async Task PrepareImagesAsync(string root, string staging, Func<string, Task> progress)
+    {
+        // Use the incoming defaults and the installation's overrides without publishing any files.
+        List<string> args =
+        [
+            "compose", "--project-directory", root, "-f", Path.Combine(staging, "docker-compose.yml"),
+            "--env-file", Path.Combine(staging, ".env.example")
+        ];
+        var localEnv = Path.Combine(root, ".env");
+        if (File.Exists(localEnv))
+        {
+            args.AddRange(["--env-file", localEnv]);
+        }
+        args.AddRange(["--profile", "*"]);
+        var rendered = await docker.RequireAsync("Could not read the incoming Compose configuration.",
+            [.. args, "config", "--format", "json", "--no-path-resolution"], capture: true);
+        var services = JsonNode.Parse(rendered)!["services"]!.AsObject();
+        if (services.Any(service => service.Value?["build"] is not null))
+        {
+            return;
+        }
+
+        // Include setup and release-worker so their later hand-off can use local images too.
+        await progress("Загружаются недостающие образы релиза.");
+        await docker.RequireAsync("Could not download the release images.",
+            [.. args, "--parallel", "1", "pull", "--policy", "missing"]);
+    }
+
     internal async Task ActivateAsync(string root, CancellationToken cancellationToken, Func<string, Task>? progress = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -86,10 +114,12 @@ internal sealed partial class ComposeDeployment(DockerCli docker, CancellationTo
             }
             Console.WriteLine($"Starting release service: {service}");
             var optional = service is "byparr" or "jellyseerr" or "bazarr" or "flaresolverr" or "grafana" or "loki" or "alloy";
-            var args = new List<string> { "--parallel", "1", "up", "-d", "--pull", prebuilt ? "missing" : "always" };
+            var args = new List<string> { "--parallel", "1", "up", "-d", "--pull", prebuilt ? "never" : "always" };
             if (prebuilt)
             {
-                args.Add("--no-build");
+                // Compose compares the desired configuration and image to the running container.
+                // Keep each invocation scoped to the current service.
+                args.AddRange(["--no-build", "--no-deps"]);
             }
             if (!optional)
             {

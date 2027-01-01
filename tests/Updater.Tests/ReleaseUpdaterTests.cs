@@ -127,6 +127,32 @@ public sealed class ReleaseUpdaterTests : IDisposable
     }
 
     [Fact]
+    public async Task FailedImagePreparationLeavesTheInstallationIntact()
+    {
+        PrepareInstallation();
+        using var http = CreateHttp(MakeArchive(Files()));
+        var worker = new ReleaseWorker(root, new DockerCli(root, default), default);
+        var failure = new InvalidOperationException("Could not download the release images.");
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            worker.ApplyLatestAsync(new ReleaseClient(http),
+                (_, _) => throw new Exception("Activation must not be called"),
+                prepare: staging =>
+                {
+                    Assert.Equal("new compose", File.ReadAllText(Path.Combine(staging, "docker-compose.yml")));
+                    Assert.Equal("old compose", Read("docker-compose.yml"));
+                    Assert.False(new ReleaseTransaction(root).IsPending);
+                    throw failure;
+                }));
+
+        Assert.Same(failure, error);
+        Assert.Equal("old compose", Read("docker-compose.yml"));
+        Assert.Equal("old file", Read("scripts/obsolete.py"));
+        Assert.Equal(OldTag, ReleaseIdentity.Read(root)!.Tag);
+        Assert.Contains(OldTag, Read(".media-server-update/public/version.json"));
+        Assert.False(Directory.Exists(new ReleaseTransaction(root).Staging));
+    }
+
+    [Fact]
     public async Task RestoresThePreviousFilesWhenActivationFails()
     {
         PrepareInstallation();
