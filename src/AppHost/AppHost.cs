@@ -217,6 +217,15 @@ compose.ConfigureComposeFile(file =>
 {
     file.Name = "media-stack";
     file.Networks.Clear();
+    foreach (var service in file.Services.Values)
+    {
+        service.Logging = new Logging
+        {
+            Driver = "json-file",
+            Options = { ["max-size"] = "10m", ["max-file"] = "3" }
+        };
+    }
+
     foreach (var volume in file.Services.Values.SelectMany(service => service.Volumes)
                  .Where(volume => volume.Type == "volume").Select(volume => volume.Source!).Distinct())
     {

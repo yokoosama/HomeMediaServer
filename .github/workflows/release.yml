@@ -99,7 +99,7 @@ jobs:
           set -euo pipefail
           package=$(mktemp -d)
           git archive "$GITHUB_SHA" -- .env.example LICENSE README.md config \
-            src/Dashboard src/Monitoring src/QBittorrent src/Updater/refresh-worker.sh scripts/start.ps1 | tar -x -C "$package"
+            src/Dashboard src/Monitoring src/QBittorrent src/Updater/refresh-worker.sh scripts/start.ps1 scripts/start.sh | tar -x -C "$package"
           cp ./docker-compose.yml "$package/docker-compose.yml"
           dashboard_revision=$(git rev-parse HEAD:src/Dashboard)
           (
