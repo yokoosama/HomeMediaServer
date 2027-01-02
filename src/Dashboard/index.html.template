@@ -166,6 +166,31 @@
       .secondary .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .activity-grid, .maintenance-grid, .activity-queues { grid-template-columns: 1fr; }
     }
+
+    .episode-filters { display:flex; flex-wrap:wrap; gap:.35rem; margin:.65rem 0; }
+    .episode-filters button { padding:.4rem .65rem; font-size:.8rem; }
+    .episode-filters button[aria-pressed="true"] { background:var(--accent); color:#211a10; border-color:var(--accent); }
+    #episode-activity { margin-bottom:.75rem; }
+    #episode-coverage { color:var(--muted); font-size:.8rem; }
+    .episode-card { border:1px solid var(--line); border-radius:.65rem; padding:.75rem; background:#141518; }
+    .episode-card + .episode-card { margin-top:.5rem; }
+    .episode-head { display:flex; flex-wrap:wrap; align-items:baseline; gap:.25rem .7rem; }
+    .episode-head small { color:var(--muted); }
+    .episode-badge { margin-inline-start:auto; font-size:.78rem; color:var(--accent); }
+    .episode-badge[data-state="done"] { color:#8bdfb5; }
+    .episode-badge[data-state="issue"] { color:#ffabb2; }
+    .episode-stages { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:.55rem; padding:0; margin:.65rem 0 0; list-style:none; }
+    .episode-stages li { border-top:2px solid #44474d; padding-top:.35rem; min-width:0; font-size:.8rem; overflow-wrap:anywhere; }
+    .episode-stages li[data-state="done"] { border-color:#79bc9d; }
+    .episode-stages li[data-state="active"] { border-color:var(--accent); }
+    .episode-stages li[data-state="issue"] { border-color:#ffabb2; }
+    .episode-stages p { color:var(--muted); font-size:.77rem; }
+    .episode-stages a { color:var(--accent); }
+    @media (max-width:43rem) {
+      .episode-stages { grid-template-columns:1fr; }
+      .episode-stages li { border-top:0; border-inline-start:2px solid #44474d; padding:.1rem .55rem; }
+      .episode-badge { margin-inline-start:0; }
+    }
   </style>
 </head>
 <body>
@@ -226,6 +251,17 @@
           </div>
           <button id="activity-retry" type="button" hidden>Повторить</button>
         </div>
+        <section id="episode-activity" aria-labelledby="episodes-title" hidden>
+          <h3 id="episodes-title">Эпизоды сериалов и аниме</h3>
+          <div class="episode-filters" role="group" aria-label="Фильтр эпизодов">
+            <button type="button" aria-pressed="true" data-filter="all">Все</button>
+            <button type="button" aria-pressed="false" data-filter="work">В работе</button>
+            <button type="button" aria-pressed="false" data-filter="issue">Проблемы</button>
+            <button type="button" aria-pressed="false" data-filter="done">В Jellyfin</button>
+          </div>
+          <p id="episode-coverage"></p>
+          <div id="episode-cards"></div>
+        </section>
         <div id="activity-details" class="activity-grid" hidden>
           <section class="panel-card" aria-labelledby="activity-downloads-title">
             <h3 id="activity-downloads-title">Загрузки</h3>
@@ -364,10 +400,125 @@
           progress.value = item.progress;
           progress.setAttribute('aria-label', item.name);
           row.append(progress);
-          const speed = item.speed >= 1_000_000 ? numbers.format(item.speed / 1_000_000) + ' MB/s'
-            : item.speed > 0 ? numbers.format(item.speed / 1_000) + ' KB/s' : '';
+          const speed = formatSpeed(item.speed);
           paragraph(row, [numbers.format(item.progress * 100) + ' %', label(item.state), speed].filter(Boolean).join(' · '), 'activity-item-meta');
         });
+      }
+
+      const episodeSection = byId('episode-activity');
+      const episodeCards = byId('episode-cards');
+      const episodeFilters = [...episodeSection.querySelectorAll('button[data-filter]')];
+      const episodeStates = {
+        waiting: 'Ожидает релиз', active: 'В очереди Sonarr', issue: 'Нужно внимание',
+        imported: 'Импортирован', done: 'В Jellyfin'
+      };
+      let episodeSnapshot;
+      let episodeFilter = 'all';
+
+      function serviceUrl(service, path) {
+        const base = document.querySelector('a[data-service="' + service + '"]').href;
+        return new URL(path, base).href;
+      }
+
+      function renderEpisodes() {
+        const { episodes, episodeCoverageIncomplete } = episodeSnapshot;
+        if (!Array.isArray(episodes)) return;
+        episodeSection.hidden = false;
+        episodeCards.replaceChildren();
+        const visible = episodes.filter(item => episodeFilter === 'all' ||
+          item.state === episodeFilter || (episodeFilter === 'work' &&
+            ['waiting', 'active', 'imported'].includes(item.state)));
+        byId('episode-coverage').textContent = episodeCoverageIncomplete
+          ? 'Часть данных Sonarr недоступна' : '';
+        if (!visible.length) {
+          paragraph(episodeCards, 'Нет эпизодов для отображения', 'activity-body');
+          return;
+        }
+        for (const item of visible) renderEpisode(item);
+      }
+
+      for (const button of episodeFilters) button.addEventListener('click', () => {
+        episodeFilter = button.dataset.filter;
+        for (const option of episodeFilters) option.setAttribute('aria-pressed', option === button);
+        renderEpisodes();
+      });
+
+      function renderEpisode(item) {
+        const card = document.createElement('article');
+        card.className = 'episode-card';
+        const head = document.createElement('div');
+        head.className = 'episode-head';
+        const title = document.createElement('h4');
+        title.textContent = item.series;
+        const meta = document.createElement('small');
+        const code = 'S' + String(item.season).padStart(2, '0') + 'E' + String(item.number).padStart(2, '0');
+        meta.textContent = [item.anime ? 'Аниме' : 'Сериал', code, item.title].filter(Boolean).join(' · ');
+        const badge = document.createElement('span');
+        badge.className = 'episode-badge';
+        badge.dataset.state = item.state;
+        badge.textContent = item.state === 'waiting' && Date.parse(item.airDate) > Date.now()
+          ? 'Ожидает выхода' : item.state === 'active' ? label(item.queueStatus) || episodeStates.active
+            : episodeStates[item.state];
+        head.append(title, meta, badge);
+        const stages = document.createElement('ol');
+        stages.className = 'episode-stages';
+        stages.setAttribute('aria-label', 'Этапы ' + code);
+        card.append(head, stages);
+        const sonarr = item.slug && !['.', '..'].includes(item.slug)
+          ? serviceUrl('sonarr', '/series/' + encodeURIComponent(item.slug)) : null;
+        const imported = ['done', 'imported'].includes(item.state);
+        stage('Seerr', item.request === 'approved' ? 'Запрос сезона принят' :
+          item.request === 'unavailable' ? 'Данные недоступны' : 'Связь с запросом не найдена',
+          item.request === 'approved' ? 'done' : '');
+        stage('Ожидание · Sonarr', badge.textContent === 'Ожидает выхода'
+          ? new Date(item.airDate).toLocaleDateString('ru') : item.state === 'waiting' ? 'Ожидает релиз'
+          : item.queueStatus === 'delay' ? label(item.queueStatus) : 'Релиз учтён',
+          item.state === 'waiting' || item.queueStatus === 'delay' ? 'active' : 'done', sonarr);
+        const torrent = item.torrent;
+        const speed = torrent && formatSpeed(torrent.speed);
+        const downloadStage = stage('qBittorrent', torrent
+          ? [item.sharedDownload && 'Общая загрузка', numbers.format(torrent.progress * 100) + ' %', speed,
+              torrent.progress < 1 && label(torrent.state)].filter(Boolean).join(' · ')
+          : imported ? 'Нет данных о загрузке' : item.torrentStatus !== 'online' ? 'Данные недоступны'
+            : item.state === 'waiting' ? 'Ожидает релиз' : 'Нет связанной загрузки',
+          torrent ? (torrent.progress === 1 ? 'done' : 'active') : '',
+          torrent && serviceUrl('qbittorrent', item.torrentHash ? '/#/torrent/' + item.torrentHash : '/'));
+        if (torrent) {
+          const progress = document.createElement('progress');
+          progress.max = 1;
+          progress.value = torrent.progress;
+          progress.setAttribute('aria-label', 'Прогресс загрузки ' + code);
+          downloadStage.append(progress);
+        }
+        stage('Импорт · Sonarr', imported ? 'Файл импортирован' : label(item.importState) || 'Ожидает загрузку',
+          imported ? 'done' : item.state === 'issue' ? 'issue' : '', sonarr);
+        const jellyfin = { available: 'Доступен для просмотра', unknown: 'Проверка недоступна',
+          unconfirmed: 'Доступность не подтверждена', pending: 'После импорта' };
+        stage('Jellyfin', jellyfin[item.jellyfin], item.jellyfin === 'available' ? 'done' : '');
+        if (item.reasons.length)
+          list(card, item.reasons, (row, reason) => { row.textContent = reason; }, 'activity-reasons');
+        episodeCards.append(card);
+
+        function stage(name, value, state, link) {
+          const row = document.createElement('li');
+          row.dataset.state = state;
+          const heading = document.createElement(link ? 'a' : 'strong');
+          heading.textContent = name;
+          if (link) {
+            heading.href = link;
+            heading.target = '_blank';
+            heading.rel = 'noopener';
+          }
+          row.append(heading);
+          paragraph(row, value);
+          stages.append(row);
+          return row;
+        }
+      }
+
+      function formatSpeed(bytes) {
+        return bytes >= 1_000_000 ? numbers.format(bytes / 1_000_000) + ' MB/s'
+          : bytes > 0 ? numbers.format(bytes / 1_000) + ' KB/s' : '';
       }
 
       function disk(sources) {
@@ -409,6 +560,8 @@
           torrents(data.qbittorrent);
           disk(data.disk);
           imports(data);
+          episodeSnapshot = data;
+          if (!episodeCards.contains(document.activeElement)) renderEpisodes();
           lastChecked = new Date(data.checkedAt).toLocaleTimeString('ru');
           status.textContent = 'Обновлено в ' + lastChecked;
           status.hidden = false;

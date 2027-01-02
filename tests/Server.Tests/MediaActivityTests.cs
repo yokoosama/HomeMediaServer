@@ -210,6 +210,74 @@ public sealed class MediaActivityTests : IDisposable
         Assert.Equal("unavailable", snapshot.Disk["anime"].Status);
     }
 
+    [Fact]
+    public async Task EpisodesJoinByDownloadIdAndSeasonWithoutGuessingFromNames()
+    {
+        const string hash = "0123456789abcdef0123456789abcdef01234567";
+        const string series = """{"title":"Example","titleSlug":"example","tvdbId":123,"seriesType":"anime"}""";
+        WriteConfig("sonarr");
+        var seerr = Directory.CreateDirectory(Path.Combine(root.FullName, "seerr"));
+        File.WriteAllText(Path.Combine(seerr.FullName, "settings.json"), """{"main":{"apiKey":"test-seerr-key"}}""");
+        using var http = new HttpClient(new FakeApi(request =>
+        {
+            var uri = request.RequestUri!;
+            if (uri.Host == "jellyseerr")
+            {
+                Assert.Equal("test-seerr-key", request.Headers.GetValues("X-Api-Key").Single());
+                return Json("""{"results":[{"type":"tv","status":2,"media":{"tvdbId":123},"seasons":[{"seasonNumber":1}]}]}""");
+            }
+            if (uri.Host == "qbittorrent")
+                return Json($$"""
+                    [{"hash":"{{hash}}","name":"Example pack","progress":0.64,"state":"downloading","dlspeed":7600000}]
+                    """);
+            if (uri.AbsolutePath == "/api/v3/queue")
+            {
+                Assert.Contains("includeEpisode=true", uri.Query);
+                return Json($$"""
+                    {"totalRecords":3,"records":[
+                      {"series":{{series}},"episode":{"id":1,"seasonNumber":1,"episodeNumber":1},
+                       "downloadId":"{{hash.ToUpperInvariant()}}","status":"downloading"},
+                      {"series":{{series}},"episode":{"id":2,"seasonNumber":1,"episodeNumber":2},
+                       "downloadId":"{{hash}}","status":"downloading"},
+                      {"series":{{series}},"episode":{"id":3,"seasonNumber":2,"episodeNumber":1},
+                       "title":"Example pack","trackedDownloadStatus":"warning","trackedDownloadState":"importPending",
+                       "errorMessage":"No files eligible for import"}
+                    ]}
+                    """);
+            }
+            if (uri.AbsolutePath == "/api/v3/wanted/missing")
+                return Json($$"""{"records":[{"id":1,"seasonNumber":1,"episodeNumber":1,"series":{{series}}}]}""");
+            if (uri.AbsolutePath == "/api/v3/calendar")
+                return Json($$"""[{"id":4,"seasonNumber":2,"episodeNumber":2,"series":{{series}},"airDateUtc":"2099-01-01T00:00:00Z"}]""");
+            if (uri.AbsolutePath == "/api/v3/history")
+                return Json("""{"records":[]}""");
+            return new(HttpStatusCode.ServiceUnavailable);
+        }));
+        using var activity = new MediaActivity(http, root.FullName, "admin", "test-password", new(http, "admin", ""));
+
+        var snapshot = await activity.Poll(default);
+
+        Assert.False(snapshot.EpisodeCoverageIncomplete);
+        Assert.Collection(snapshot.Episodes,
+            first =>
+            {
+                Assert.Equal("approved", first.Request);
+                Assert.Equal(hash, first.TorrentHash);
+                Assert.Equal(7_600_000, first.Torrent!.Speed);
+                Assert.True(first.SharedDownload);
+            },
+            second => Assert.True(second.SharedDownload),
+            third =>
+            {
+                Assert.Equal("issue", third.State);
+                Assert.NotEqual("approved", third.Request);
+                Assert.Null(third.Torrent);
+                Assert.Single(third.Reasons);
+            },
+            upcoming => Assert.Equal("waiting", upcoming.State));
+        Assert.DoesNotContain("test-seerr-key", JsonSerializer.Serialize(snapshot));
+    }
+
     public void Dispose() => root.Delete(recursive: true);
 
     private void WriteConfig(string service)

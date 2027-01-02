@@ -78,7 +78,12 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
     {
         var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: false);
         var services = model["services"]!.AsObject();
-        Assert.NotNull(services["updater"]);
+        var seerrConfig = Assert.Single(services["updater"]!["volumes"]!.AsArray(),
+            mount => mount?["target"]?.GetValue<string>() == "/media-config/seerr")!;
+        var seerrSource = Assert.Single(services["jellyseerr"]!["volumes"]!.AsArray(),
+            mount => mount?["target"]?.GetValue<string>() == "/app/config")!;
+        Assert.Equal(seerrSource["source"]!.GetValue<string>(), seerrConfig["source"]!.GetValue<string>());
+        Assert.True(seerrConfig["read_only"]!.GetValue<bool>());
         var worker = services["release-worker"]!;
         Assert.NotNull(worker["build"]);
         Assert.Null(worker["profiles"]);
