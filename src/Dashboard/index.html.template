@@ -376,7 +376,8 @@
           .find(source => source?.status === 'online' && source.data);
         const gb = bytes => numbers.format(bytes / 1_000_000_000);
         byId('media-space').textContent = storage
-          ? 'Медиатека · ' + gb(storage.data.freeBytes) + ' из ' + gb(storage.data.totalBytes) + ' GB свободно'
+          ? 'Медиатека · ' + gb(storage.data.freeBytes) +
+            (storage.data.totalBytes != null ? ' из ' + gb(storage.data.totalBytes) : '') + ' GB свободно'
           : 'Медиатека · данные о диске недоступны';
       }
 

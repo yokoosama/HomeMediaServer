@@ -173,6 +173,43 @@ public sealed class MediaActivityTests : IDisposable
         Assert.Equal(1, loginCalls);
     }
 
+    [Fact]
+    public async Task UsesRootFolderFreeSpaceWhenDiskSpaceOmitsTheMediaMount()
+    {
+        WriteConfig("radarr");
+        WriteConfig("sonarr");
+        using var http = new HttpClient(new FakeApi(request =>
+        {
+            var uri = request.RequestUri!;
+            return uri.AbsolutePath switch
+            {
+                "/api/v3/diskspace" when uri.Host == "radarr" => Json("""
+                    [{"path":"/config","freeSpace":1,"totalSpace":2},
+                     {"path":"/config/","freeSpace":1,"totalSpace":2}]
+                    """),
+                "/api/v3/diskspace" => Json("""
+                    [{"path":"/data/tvshows","freeSpace":30,"totalSpace":50}]
+                    """),
+                "/api/v3/rootfolder" when uri.Host == "radarr" => Json("""
+                    [{"path":"/data/movies/","accessible":true,"freeSpace":0},
+                     {"path":"/unrelated","accessible":true,"freeSpace":100}]
+                    """),
+                "/api/v3/rootfolder" => Json("""
+                    [{"path":"/data/tvshows","accessible":true,"freeSpace":20},
+                     {"path":"/data/anime","accessible":false,"freeSpace":40}]
+                    """),
+                _ => new(HttpStatusCode.ServiceUnavailable)
+            };
+        }));
+        using var activity = new MediaActivity(http, root.FullName, "admin", "", new(http, "admin", ""));
+
+        var snapshot = await activity.Poll(default);
+
+        Assert.Equal(new DiskSpace(0, null), snapshot.Disk["movies"].Data);
+        Assert.Equal(new DiskSpace(30, 50), snapshot.Disk["tvshows"].Data);
+        Assert.Equal("unavailable", snapshot.Disk["anime"].Status);
+    }
+
     public void Dispose() => root.Delete(recursive: true);
 
     private void WriteConfig(string service)

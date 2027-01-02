@@ -12,7 +12,7 @@ internal sealed record ArrActivity(Source<ImportQueue> Queue, Source<ImportFile[
 internal sealed record ArrStatus(Source<ImportQueue> Queue, string HistoryStatus);
 internal sealed record RecentImport(string Service, string Title, DateTimeOffset Date, bool InJellyfin);
 internal sealed record TorrentJob(string Name, double Progress, string? State, long Speed);
-internal sealed record DiskSpace(long FreeBytes, long TotalBytes);
+internal sealed record DiskSpace(long FreeBytes, long? TotalBytes);
 internal sealed record MediaSnapshot(DateTimeOffset CheckedAt, ArrStatus Radarr, ArrStatus Sonarr,
     Source<TorrentJob[]> Qbittorrent, string Jellyfin, RecentImport[] Imports, Dictionary<string, Source<DiskSpace>> Disk);
 
@@ -105,15 +105,55 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
                         : null))
                 .ToArray();
         }, token);
-        var disk = Read(async () =>
+        var disk = ReadDisks(address, key, name == "radarr" ? ["movies"] : ["tvshows", "anime"], token);
+        return new(await queue, await history, await disk);
+    }
+
+    private async Task<Source<Dictionary<string, DiskSpace>>> ReadDisks(string address, string key,
+        string[] folders, CancellationToken token)
+    {
+        var mounts = await Read(async () =>
         {
             var response = await Get($"{address}/diskspace", "X-Api-Key", key, token);
-            return response.EnumerateArray()
-                .Where(entry => Field(entry, "path") is { Length: > 0 })
-                .ToDictionary(entry => Field(entry, "path")!.TrimEnd('/'), entry =>
-                    new DiskSpace(entry.GetProperty("freeSpace").GetInt64(), entry.GetProperty("totalSpace").GetInt64()));
+            return ParseDisks(response, requireTotal: true);
         }, token);
-        return new(await queue, await history, await disk);
+        var disks = mounts.Data ?? new(StringComparer.Ordinal);
+        var missing = folders.Select(folder => "/data/" + folder)
+            .Where(path => FindDisk(disks, path).Data is null).ToArray();
+        if (missing.Length == 0)
+            return mounts;
+
+        var roots = await Read(async () =>
+        {
+            var response = await Get($"{address}/rootfolder", "X-Api-Key", key, token);
+            return ParseDisks(response, requireTotal: false);
+        }, token);
+        if (roots.Data is not { } rootDisks)
+            return mounts;
+
+        foreach (var path in missing)
+            if (rootDisks.TryGetValue(path, out var disk))
+                disks[path] = disk;
+        return new("online", disks);
+    }
+
+    private static Dictionary<string, DiskSpace> ParseDisks(JsonElement response, bool requireTotal)
+    {
+        var disks = new Dictionary<string, DiskSpace>(StringComparer.Ordinal);
+        foreach (var entry in response.EnumerateArray())
+        {
+            if (Field(entry, "path") is not { Length: > 0 } path ||
+                !entry.TryGetProperty("freeSpace", out var free) || free.ValueKind != JsonValueKind.Number ||
+                !free.TryGetInt64(out var freeBytes) || freeBytes < 0 ||
+                entry.TryGetProperty("accessible", out var accessible) && accessible.ValueKind == JsonValueKind.False)
+                continue;
+
+            long? totalBytes = entry.TryGetProperty("totalSpace", out var total) &&
+                total.ValueKind == JsonValueKind.Number && total.TryGetInt64(out var size) && size > 0 ? size : null;
+            if (!requireTotal || totalBytes is not null)
+                disks.TryAdd(path.TrimEnd('/'), new(freeBytes, totalBytes));
+        }
+        return disks;
     }
 
     internal static ImportJob ParseQueueItem(JsonElement record)
