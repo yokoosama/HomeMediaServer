@@ -1,22 +1,26 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
 internal sealed record Source<T>(string Status, T? Data = default);
-internal sealed record ImportJob(string Title, string? Status, string? ImportState, string? Severity, string[] Reasons);
+internal sealed record ImportJob(string Title, string? Status, string? ImportState, string? Severity, string[] Reasons, [property: JsonIgnore] EpisodeIdentity? Episode = null,
+    [property: JsonIgnore] string? DownloadId = null);
 internal sealed record ImportQueue(int Total, ImportJob[] Items);
-internal sealed record ImportFile(string Title, DateTimeOffset Date, string? LibraryPath);
-internal sealed record ArrActivity(Source<ImportQueue> Queue, Source<ImportFile[]> History, Source<Dictionary<string, DiskSpace>> Disk);
+internal sealed record ImportFile(string Title, DateTimeOffset Date, string? LibraryPath, EpisodeIdentity? Episode = null, string? DownloadId = null);
+internal sealed record ArrActivity(Source<ImportQueue> Queue, Source<ImportFile[]> History, Source<Dictionary<string, DiskSpace>> Disk,
+    Source<EpisodeIdentity[]>? Waiting = null, Source<EpisodeIdentity[]>? Upcoming = null);
 internal sealed record ArrStatus(Source<ImportQueue> Queue, string HistoryStatus);
 internal sealed record RecentImport(string Service, string Title, DateTimeOffset Date, bool InJellyfin);
-internal sealed record TorrentJob(string Name, double Progress, string? State, long Speed);
+internal sealed record TorrentJob(string Name, double Progress, string? State, long Speed, [property: JsonIgnore] string? Hash = null);
 internal sealed record DiskSpace(long FreeBytes, long? TotalBytes);
 internal sealed record MediaSnapshot(DateTimeOffset CheckedAt, ArrStatus Radarr, ArrStatus Sonarr,
-    Source<TorrentJob[]> Qbittorrent, string Jellyfin, RecentImport[] Imports, Dictionary<string, Source<DiskSpace>> Disk);
+    Source<TorrentJob[]> Qbittorrent, string Jellyfin, RecentImport[] Imports, Dictionary<string, Source<DiskSpace>> Disk,
+    EpisodeActivity[] Episodes, bool EpisodeCoverageIncomplete);
 
-internal sealed class MediaActivity(HttpClient http, string configRoot,
+internal sealed partial class MediaActivity(HttpClient http, string configRoot,
     string torrentUser, string torrentPassword, JellyfinDashboard jellyfinDashboard) : BackgroundService
 {
     private static readonly Uri TorrentUrl = new("http://qbittorrent:5080");
@@ -41,6 +45,7 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
         var sonarrTask = ReadArr("sonarr", 8989, "includeUnknownSeriesItems", 3, token);
         var torrentTask = ReadTorrents(token);
         var libraryTask = ReadJellyfin(token);
+        var requestsTask = ReadSeerr(token);
 
         var radarr = await radarrTask;
         var sonarr = await sonarrTask;
@@ -53,10 +58,15 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
                     file.LibraryPath is not null && jellyfin.Data?.Contains(file.LibraryPath) == true)))
             .OrderByDescending(file => file.Date).ToArray();
 
+        var torrents = await torrentTask;
+        var requests = await requestsTask;
+        var episodes = BuildEpisodes(sonarr, torrents, jellyfin, requests);
         // History paths are only used internally for matching.
         return new(DateTimeOffset.UtcNow, new(radarr.Queue, radarr.History.Status),
-            new(sonarr.Queue, sonarr.History.Status), await torrentTask,
-            jellyfin.Status, imports, disk);
+            new(sonarr.Queue, sonarr.History.Status), new(torrents.Status, torrents.Data?.Where(item => item.Progress < 1).ToArray()),
+            jellyfin.Status, imports, disk, episodes,
+            new[] { sonarr.Queue.Status, sonarr.History.Status, sonarr.Waiting?.Status, sonarr.Upcoming?.Status }
+                .Any(status => status != "online"));
     }
 
     private async Task<ArrActivity> ReadArr(string name, int port, string includeUnknown, int importEvent,
@@ -74,6 +84,8 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
         if (string.IsNullOrWhiteSpace(key))
             return new(new("unavailable"), new("unavailable"), new("unavailable"));
 
+        var isSonarr = name == "sonarr";
+        var episodeFields = isSonarr ? "&includeSeries=true&includeEpisode=true" : "";
         var address = $"http://{name}:{port}/api/v3";
         var queue = Read<ImportQueue>(async () =>
         {
@@ -81,7 +93,7 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
             var total = 0;
             for (var page = 1; page <= 4; page++)
             {
-                var response = await Get($"{address}/queue?page={page}&pageSize=50&{includeUnknown}=true",
+                var response = await Get($"{address}/queue?page={page}&pageSize=50&{includeUnknown}=true{episodeFields}",
                     "X-Api-Key", key, token);
                 total = response.GetProperty("totalRecords").GetInt32();
                 var records = response.GetProperty("records");
@@ -94,7 +106,7 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
         var history = Read(async () =>
         {
             var response = await Get(
-                $"{address}/history?page=1&pageSize=10&sortKey=date&sortDirection=descending&eventType={importEvent}",
+                $"{address}/history?page=1&pageSize=10&sortKey=date&sortDirection=descending&eventType={importEvent}{episodeFields}",
                 "X-Api-Key", key, token);
             return response.GetProperty("records").EnumerateArray()
                 .Where(record => Field(record, "eventType") == "downloadFolderImported")
@@ -102,11 +114,14 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
                     record.GetProperty("date").GetDateTimeOffset(),
                     record.TryGetProperty("data", out var data)
                         ? MapLibraryPath(Field(data, "importedPath") ?? Field(data, "ImportedPath"))
-                        : null))
+                        : null, isSonarr ? ReadEpisode(record) : null, Field(record, "downloadId")))
                 .ToArray();
         }, token);
         var disk = ReadDisks(address, key, name == "radarr" ? ["movies"] : ["tvshows", "anime"], token);
-        return new(await queue, await history, await disk);
+        var waiting = isSonarr ? ReadWaiting(address, key, token) : null;
+        var upcoming = isSonarr ? ReadUpcoming(address, key, token) : null;
+        return new(await queue, await history, await disk, waiting is null ? null : await waiting,
+            upcoming is null ? null : await upcoming);
     }
 
     private async Task<Source<Dictionary<string, DiskSpace>>> ReadDisks(string address, string key,
@@ -171,7 +186,7 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
             }
         }
         return new(Field(record, "title") ?? "Загрузка", Field(record, "status"), Field(record, "trackedDownloadState"),
-            Field(record, "trackedDownloadStatus"), reasons.Distinct().ToArray());
+            Field(record, "trackedDownloadStatus"), reasons.Distinct().ToArray(), ReadEpisode(record), Field(record, "downloadId"));
 
         void AddReason(string? reason)
         {
@@ -236,8 +251,7 @@ internal sealed class MediaActivity(HttpClient http, string configRoot,
         var data = await response.Content.ReadFromJsonAsync<JsonElement>(token);
         return data.EnumerateArray().Select(item => new TorrentJob(Field(item, "name") ?? "Загрузка",
             Math.Clamp(item.GetProperty("progress").GetDouble(), 0, 1),
-            Field(item, "state"), item.GetProperty("dlspeed").GetInt64()))
-            .Where(item => item.Progress < 1).ToArray();
+            Field(item, "state"), item.GetProperty("dlspeed").GetInt64(), Field(item, "hash"))).ToArray();
     }
 
     private static Source<DiskSpace> FindDisk(Dictionary<string, DiskSpace>? disks, string path)

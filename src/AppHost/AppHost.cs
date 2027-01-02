@@ -45,7 +45,8 @@ AddBuilt("updater", "Server", service =>
     [
         Bind("./.media-server-update", "/queue"),
         Named("radarr", "/media-config/radarr", readOnly: true),
-        Named("sonarr", "/media-config/sonarr", readOnly: true)
+        Named("sonarr", "/media-config/sonarr", readOnly: true),
+        Named("jellyseerr", "/media-config/seerr", readOnly: true)
     ];
     service.Environment["DOTNET_EnableDiagnostics"] = "0";
     service.ReadOnly = true;
