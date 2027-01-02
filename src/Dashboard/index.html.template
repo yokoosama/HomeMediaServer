@@ -171,6 +171,9 @@
     .episode-filters button { padding:.4rem .65rem; font-size:.8rem; }
     .episode-filters button[aria-pressed="true"] { background:var(--accent); color:#211a10; border-color:var(--accent); }
     #episode-activity { margin-bottom:.75rem; }
+    .episode-pagination { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem .65rem; margin-top:.65rem; }
+    .episode-pagination button { padding:.4rem .65rem; font-size:.8rem; }
+    #episode-page-status { color:var(--muted); font-size:.8rem; }
     #episode-coverage { color:var(--muted); font-size:.8rem; }
     .episode-card { border:1px solid var(--line); border-radius:.65rem; padding:.75rem; background:#141518; }
     .episode-card + .episode-card { margin-top:.5rem; }
@@ -252,7 +255,7 @@
           <button id="activity-retry" type="button" hidden>Повторить</button>
         </div>
         <section id="episode-activity" aria-labelledby="episodes-title" hidden>
-          <h3 id="episodes-title">Эпизоды сериалов и аниме</h3>
+          <h3 id="episodes-title" tabindex="-1">Эпизоды сериалов и аниме</h3>
           <div class="episode-filters" role="group" aria-label="Фильтр эпизодов">
             <button type="button" aria-pressed="true" data-filter="all">Все</button>
             <button type="button" aria-pressed="false" data-filter="work">В работе</button>
@@ -261,6 +264,11 @@
           </div>
           <p id="episode-coverage"></p>
           <div id="episode-cards"></div>
+          <nav class="episode-pagination" id="episode-pagination" aria-label="Страницы эпизодов" hidden>
+            <button type="button" id="episode-previous">Назад</button>
+            <button type="button" id="episode-next">Дальше</button>
+            <span id="episode-page-status" role="status"></span>
+          </nav>
         </section>
         <div id="activity-details" class="activity-grid" hidden>
           <section class="panel-card" aria-labelledby="activity-downloads-title">
@@ -407,6 +415,11 @@
 
       const episodeSection = byId('episode-activity');
       const episodeCards = byId('episode-cards');
+      const episodePageSize = 50;
+      const episodePagination = byId('episode-pagination');
+      const episodePrevious = byId('episode-previous');
+      const episodeNext = byId('episode-next');
+      let episodePage = 0;
       const episodeFilters = [...episodeSection.querySelectorAll('button[data-filter]')];
       const episodeStates = {
         waiting: 'Ожидает релиз', active: 'В очереди Sonarr', issue: 'Нужно внимание',
@@ -430,18 +443,40 @@
             ['waiting', 'active', 'imported'].includes(item.state)));
         byId('episode-coverage').textContent = episodeCoverageIncomplete
           ? 'Часть данных Sonarr недоступна' : '';
+        const pageCount = Math.ceil(visible.length / episodePageSize);
+        episodePage = Math.min(episodePage, Math.max(0, pageCount - 1));
+        const first = episodePage * episodePageSize;
+        const end = Math.min(first + episodePageSize, visible.length);
+        episodePagination.hidden = pageCount < 2;
+        episodePrevious.disabled = episodePage === 0;
+        episodeNext.disabled = episodePage + 1 >= pageCount;
+        const pageStatus = byId('episode-page-status');
+        const range = visible.length ? (first + 1) + '–' + end + ' из ' + visible.length : '';
+        if (pageStatus.textContent !== range) pageStatus.textContent = range;
         if (!visible.length) {
           paragraph(episodeCards, 'Нет эпизодов для отображения', 'activity-body');
           return;
         }
-        for (const item of visible) renderEpisode(item);
+        for (const item of visible.slice(first, end)) renderEpisode(item);
       }
 
       for (const button of episodeFilters) button.addEventListener('click', () => {
         episodeFilter = button.dataset.filter;
+        episodePage = 0;
         for (const option of episodeFilters) option.setAttribute('aria-pressed', option === button);
         renderEpisodes();
       });
+
+      function turnEpisodePage(offset) {
+        episodePage += offset;
+        renderEpisodes();
+        const title = byId('episodes-title');
+        title.focus({ preventScroll: true });
+        title.scrollIntoView({ block: 'start' });
+      }
+
+      episodePrevious.addEventListener('click', () => turnEpisodePage(-1));
+      episodeNext.addEventListener('click', () => turnEpisodePage(1));
 
       function renderEpisode(item) {
         const card = document.createElement('article');
