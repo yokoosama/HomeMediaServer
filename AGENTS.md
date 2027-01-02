@@ -18,6 +18,7 @@ HomeMediaServer разворачивает медиастек через Docker 
 | Запросы, субтитры и воспроизведение | [Seerr](.agents/skills/hms-seerr/SKILL.md), [Bazarr](.agents/skills/hms-bazarr/SKILL.md), [Jellyfin](.agents/skills/hms-jellyfin/SKILL.md) |
 | Дашборд и журналы | [Дашборд](.agents/skills/hms-dashboard/SKILL.md) |
 | Настройка, обновление и публикация | [Setup](.agents/skills/hms-setup/SKILL.md), [Релиз и обновление](.agents/skills/hms-release/SKILL.md) |
+| Домашний Ubuntu-сервер, SSH, ресурсы и Docker | [Управление сервером](.agents/skills/hms-server/SKILL.md) |
 
 ## Совместимость и диагностика
 
