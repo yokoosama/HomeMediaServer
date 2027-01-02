@@ -12,6 +12,16 @@ public sealed class ComposeTests(PublishedCompose compose) : IClassFixture<Publi
         var model = await compose.ReadModelAsync(compose.PublishedFile, useOverrides: false, allProfiles: true);
         Assert.Equal("media-stack", model["name"]!.GetValue<string>());
 
+        foreach (var (name, service) in model["services"]!.AsObject())
+        {
+            var logging = Assert.IsType<JsonObject>(service!["logging"]);
+            Assert.Equal("json-file", logging["driver"]!.GetValue<string>());
+            Assert.Equal("10m", logging["options"]!["max-size"]!.GetValue<string>());
+            Assert.Equal("3", logging["options"]!["max-file"]!.GetValue<string>());
+            if (name != "setup")
+                Assert.Equal("unless-stopped", service["restart"]!.GetValue<string>());
+        }
+
         string[] persistentServices = ["jellyfin", "jellyseerr", "prowlarr", "qbittorrent", "radarr", "sonarr"];
         foreach (var service in persistentServices)
         {
