@@ -24,6 +24,8 @@ Jellyfin индексирует локальные файлы и воспрои�
 
 ## Поиск через Jellyfin Enhanced
 
+Эта настройка добавляет результаты Seerr в поиск Jellyfin Web. При просмотре через приложение Jellyfin на телевизоре новые фильмы и сериалы можно запрашивать через [Seerr на телефоне](seerr.md).
+
 Сначала свяжи [Seerr](seerr.md) с этим Jellyfin. [`enhanced.json`](../../config/jellyfin/enhanced.json) задаёт репозиторий плагина (`repositoryUrl`), включает интеграцию и результаты поиска (`JellyseerrEnabled`, `JellyseerrShowSearchResults`) и указывает внутренний адрес `JellyseerrUrls=http://jellyseerr:5055`. Ключ берётся из настроек Seerr.
 
 ```sh
